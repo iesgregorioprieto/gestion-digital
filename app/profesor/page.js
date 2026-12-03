@@ -9,6 +9,7 @@ import AvisoNotificaciones from '@/components/AvisoNotificaciones';
 import { quitarSwViejos } from '@/lib/swAvisos';
 import AvisoCuadrante from '@/components/AvisoCuadrante';
 import TareasPendientes from '@/components/TareasPendientes';
+import Buscador from '@/components/Buscador';
 import ValoracionModulo from '@/components/ValoracionModulo';
 
 export default function PanelProfesor() {
@@ -555,6 +556,9 @@ export default function PanelProfesor() {
             </div>
           )}
         </div>
+
+        {/* BUSCADOR (petición de José María, 03/12/2026) */}
+        <Buscador color={verde} />
 
         {/* BARRA MI HORARIO */}
         <div style={{

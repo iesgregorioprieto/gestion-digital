@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic';
 
 import { useState, useEffect } from 'react';
 import { getSupabase } from '@/lib/supabase';
+import Buscador from '@/components/Buscador';
 const azul = '#1a3a6b';
 const verde = '#1e6b2e';
 
@@ -253,6 +254,9 @@ export default function PanelGestion() {
             Desde este panel puedes gestionar todos los módulos del centro: solicitudes de días libres, ausencias del profesorado, compras, mantenimiento, autorizaciones del alumnado y datos del centro. Selecciona el módulo que necesites.
           </p>
         </div>
+
+        {/* BUSCADOR (petición de José María, 03/12/2026) */}
+        <Buscador color={azul} />
 
         {/* GRID DE MÓDULOS */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 20 }}>
