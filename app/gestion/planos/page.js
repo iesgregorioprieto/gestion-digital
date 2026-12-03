@@ -353,9 +353,9 @@ export default function Planos() {
                       style={{
                         position: 'absolute', left: `${p.x * 100}%`, top: `${p.y * 100}%`,
                         transform: `translate(-50%, -50%) scale(${1 / vista.s})`,
-                        width: 30, height: 30, borderRadius: '50%', padding: 0,
+                        width: 24, height: 24, borderRadius: '50%', padding: 0,
                         border: `3px solid ${activo ? '#111827' : 'white'}`,
-                        backgroundColor: t.color, color: 'white', fontSize: 14, lineHeight: 1,
+                        backgroundColor: t.color, color: 'white', fontSize: 11, lineHeight: 1,
                         boxShadow: activo ? '0 0 0 4px rgba(17,24,39,0.25)' : '0 1px 4px rgba(0,0,0,0.45)',
                         cursor: 'pointer', zIndex: activo ? 3 : 2,
                       }}>{t.emoji}</button>

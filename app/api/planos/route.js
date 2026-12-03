@@ -2,7 +2,9 @@ import { createClient } from '@supabase/supabase-js';
 import { verificarSesion, esDirectivo, COOKIE } from '@/lib/sesion';
 import { claveServidor } from '@/lib/claveServidor';
 import { planoPorId, TIPOS_PUNTO } from '@/lib/planos';
-import emplazamiento from '@/lib/planos/emplazamiento';
+import A0 from '@/lib/planos/A0';
+import A1 from '@/lib/planos/A1';
+import A2 from '@/lib/planos/A2';
 
 /**
  * PLANOS DEL CENTRO — solo equipo directivo
@@ -18,7 +20,7 @@ import emplazamiento from '@/lib/planos/emplazamiento';
 
 export const dynamic = 'force-dynamic';
 
-const DIBUJOS = { emplazamiento };
+const DIBUJOS = { A0, A1, A2 };
 
 function supa() {
   return createClient(
