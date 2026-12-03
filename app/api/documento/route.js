@@ -22,11 +22,12 @@ import { claveServidor } from '@/lib/claveServidor';
 const BUCKETS_SUBIDA = [
   'ausencias-docs', 'dld-archivos', 'actividades-docs',
   'incidencias-docs', 'compras-docs', 'mantenimiento-fotos', 'calendario',
-  'carteles',
+  'carteles', 'planos-fotos',
 ];
 
 // Almacenes en los que solo sube el equipo directivo
-const BUCKETS_DIRECTIVOS = ['carteles'];
+// planos-fotos: fotos de cuadros y llaves del centro (módulo Planos).
+const BUCKETS_DIRECTIVOS = ['carteles', 'planos-fotos'];
 
 const MAX_BYTES = 10 * 1024 * 1024;   // 10 MB
 

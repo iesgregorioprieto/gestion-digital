@@ -181,6 +181,16 @@ export default function PanelGestion() {
       color: '#7e22ce',
     },
     {
+      id: 'planos',
+      emoji: '🗺️',
+      titulo: 'Planos del centro',
+      descripcion: 'Cuadros eléctricos, llaves de paso, extintores… marcados en el plano con foto',
+      href: '/gestion/planos',
+      bg: '#eef2ff',
+      border: '#c7d2fe',
+      color: '#4338ca',
+    },
+    {
       id: 'copia',
       emoji: '💾',
       titulo: 'Copia de seguridad',
