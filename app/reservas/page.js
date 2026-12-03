@@ -12,12 +12,19 @@ import { hoyLocal } from '@/lib/fechas';
  *                       Puntual: un día y sus horas.
  *                       Periódica: primero las horas y luego se marcan
  *                       los días en el calendario (sin tope).
- *   · Aulas libres    → día y hora, y salen las aulas sin clase ni reserva
- *   · Mis solicitudes → estado de cada una; retirar o anular
+ *                       En material se elige si es completo o parcial
+ *                       (número de unidades).
+ *   · Aulas libres    → día y hora, y salen las aulas de la lista sin
+ *                       clase ni reserva
+ *   · Ocupación       → todo el profesorado: semana de cada aula o recurso
+ *                       con quién lo tiene reservado (profesor, horas, grupos)
+ *   · Mis solicitudes → estado de cada una; retirar, o anular con motivo
+ *                       si ya estaba aceptada (se avisa al responsable)
  *   · Gestionar       → solo responsables de un recurso y equipo directivo:
- *                       pendientes (aceptar, ajustar quitando días o
- *                       denegar), próximas (cambiar o anular), ahora en
- *                       las aulas y registro descargable.
+ *                       pendientes (con su calendario; aceptar, ajustar
+ *                       quitando días o denegar), próximas (cambiar o
+ *                       cancelar con aviso al profesor), calendario, ahora
+ *                       en las aulas y registro descargable.
  *                       Las altas directas se hacen desde «Reservar».
  *
  * Todo pasa por /api/reservas, que es quien comprueba huecos y permisos.
@@ -83,6 +90,8 @@ export default function Reservas() {
   const [ocu, setOcu]             = useState({});
   const [cargandoOcu, setCargandoOcu] = useState(false);
   const [datos, setDatos]         = useState(DATOS_VACIOS);
+  const [parcial, setParcial]     = useState(false);       // material: false = completo
+  const [unidades, setUnidades]   = useState('');
 
   // Aulas libres
   const [libFecha, setLibFecha]   = useState('');
@@ -102,7 +111,7 @@ export default function Reservas() {
   useEffect(() => {
     if (!sessionStorage.getItem('profesor_id')) { window.location.href = '/login'; return; }
     const p = new URLSearchParams(window.location.search).get('vista');
-    if (['reservar', 'libres', 'mias', 'gestion'].includes(p)) setVista(p);
+    if (['reservar', 'libres', 'ocupacion', 'mias', 'gestion'].includes(p)) setVista(p);
     cargar();
   }, []);
 
@@ -184,6 +193,18 @@ export default function Reservas() {
     setHoras([]);
     setDias([]);
     setFecha('');
+    setParcial(false);
+    setUnidades('');
+  }
+
+  // Material: al pasar de parcial a completo se quitan las horas que ya no valen
+  function cambiarParcial(p) {
+    setParcial(p);
+    if (!p) {
+      const vale = (f, h) => ['libre', 'pendiente'].includes(ocu[f]?.horas?.[h]?.estado);
+      setHoras(hs => modo === 'puntual' ? hs.filter(h => !fecha || vale(fecha, h)) : hs);
+      setDias(ds => ds.filter(f => horas.every(h => vale(f, h))));
+    }
   }
 
   // Puntual: al elegir el día se cargan sus 6 horas
@@ -205,9 +226,11 @@ export default function Reservas() {
     setFecha('');
   }
 
+  // Con unidades ya reservadas solo se pueden pedir más unidades sueltas
+  const esParcial = recurso?.tipo === 'material' && parcial;
   const libreA = (f, h) => {
     const c = ocu[f]?.horas?.[h];
-    return !!c && (c.estado === 'libre' || c.estado === 'pendiente');
+    return !!c && (c.estado === 'libre' || c.estado === 'pendiente' || (c.estado === 'parcial' && esParcial));
   };
 
   /** En periódica, ¿se puede marcar este día con las horas elegidas? */
@@ -253,6 +276,8 @@ export default function Reservas() {
     if (!recursoId) return avisar('Elige el aula o el material.');
     if (!fechas.length) return avisar(modo === 'puntual' ? 'Elige el día.' : 'Marca al menos un día en el calendario.');
     if (!horas.length) return avisar('Marca al menos una hora.');
+    const n = Number(unidades);
+    if (esParcial && !(Number.isInteger(n) && n >= 1 && n <= 99)) return avisar('Indica cuántas unidades necesitas (de 1 a 99).');
     const falta = comprobarDatos();
     if (falta) return avisar(falta);
 
@@ -260,7 +285,7 @@ export default function Reservas() {
     try {
       const directa = esAlta(recursoId);
       const r = await post(directa ? 'alta' : 'solicitar', {
-        recurso_id: recursoId, fechas, horas,
+        recurso_id: recursoId, fechas, horas, ...(esParcial ? { unidades: n } : {}),
         actividad: datos.actividad, grupos: datos.grupos, recursos_uso: datos.recursos_uso,
         ...(directa && alta.profesor_id ? { profesor_id: alta.profesor_id } : {}),
       });
@@ -323,14 +348,24 @@ export default function Reservas() {
 
   async function retirar(s, ids = null) {
     const vivas = s.filas.filter(f => ['pendiente', 'aceptada'].includes(f.estado) && f.fecha >= hoy);
-    const cuantas = ids ? ids.length : vivas.length;
-    const texto = ids
-      ? '¿Anular esta hora?'
-      : s.estado === 'pendiente' ? '¿Retirar esta solicitud?' : `¿Anular las ${cuantas} horas que quedan de esta reserva?`;
-    if (!confirm(texto)) return;
+    const afectadas = ids ? vivas.filter(f => ids.includes(f.id)) : vivas;
+    const cuantas = afectadas.length;
+    let motivo = '';
+    if (afectadas.some(f => f.estado === 'aceptada')) {
+      // Ya aceptada: el responsable tiene que saber por qué se anula
+      const m = prompt(cuantas === 1
+        ? 'Esta reserva ya estaba aceptada. Motivo de la anulación (le llegará al responsable):'
+        : `Vas a anular ${cuantas} horas ya aceptadas. Motivo (le llegará al responsable):`);
+      if (m == null) return;
+      if (!m.trim()) return avisar('Para anular una reserva aceptada hay que escribir el motivo.');
+      motivo = m.trim();
+    } else {
+      const texto = ids ? '¿Retirar esta hora de la solicitud?' : '¿Retirar esta solicitud?';
+      if (!confirm(texto)) return;
+    }
     try {
-      await post('retirar', { serie_id: s.serie_id, ids: ids || vivas.map(f => f.id) });
-      avisar('Hecho. Se ha avisado al responsable si ya estaba aceptada.', 'ok');
+      await post('retirar', { serie_id: s.serie_id, ids: afectadas.map(f => f.id), motivo });
+      avisar(motivo ? 'Reserva anulada. Se ha avisado al responsable con el motivo.' : 'Solicitud retirada.', 'ok');
       await recargarMias();
     } catch (e) {
       avisar(e.message);
@@ -352,6 +387,7 @@ export default function Reservas() {
   const pestañas = [
     { id: 'reservar', label: '📅 Reservar' },
     { id: 'libres',   label: '🔎 Aulas libres' },
+    { id: 'ocupacion', label: '📆 Ocupación' },
     { id: 'mias',     label: '📋 Mis solicitudes', n: pendientes },
     perfil.misRecursos.length > 0 && { id: 'gestion', label: '🛠️ Gestionar', n: gest.filter(s => s.filas.some(f => f.estado === 'pendiente')).length, rojo: true },
   ].filter(Boolean);
@@ -410,7 +446,7 @@ export default function Reservas() {
               </Rejilla>
               {materiales.length > 0 && (
                 <>
-                  <Etiqueta>Material (los carros se piden completos)</Etiqueta>
+                  <Etiqueta>Material</Etiqueta>
                   <Rejilla>
                     {materiales.map(r => <BotonRecurso key={r.id} r={r} activo={recursoId === r.id} onClick={() => elegirRecurso(r.id)} />)}
                   </Rejilla>
@@ -425,6 +461,22 @@ export default function Reservas() {
                 <div style={{ fontSize: 12.5, color: '#4b5563', marginBottom: 12 }}>
                   Lo resuelve: <strong>{recurso.responsable === 'Equipo directivo' ? 'el equipo directivo' : recurso.responsable}</strong>
                 </div>
+                {recurso.tipo === 'material' && (
+                  <Campo label="¿Todo el material o solo una parte?">
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <Chip activo={!parcial} onClick={() => cambiarParcial(false)}>Total (todo el material)</Chip>
+                      <Chip activo={parcial} onClick={() => cambiarParcial(true)}>Parcial (unas unidades)</Chip>
+                      {parcial && (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, color: '#4b5563' }}>
+                          <input type="number" min={1} max={99} inputMode="numeric" value={unidades} placeholder="Nº"
+                            onChange={e => setUnidades(e.target.value.replace(/\D/g, '').slice(0, 2))}
+                            style={{ ...input, width: 70, padding: '7px 8px' }} />
+                          unidades
+                        </span>
+                      )}
+                    </div>
+                  </Campo>
+                )}
                 <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
                   <Chip activo={modo === 'puntual'} onClick={() => cambiarModo('puntual')}>Un día</Chip>
                   <Chip activo={modo === 'periodica'} onClick={() => cambiarModo('periodica')}>Varios días (periódica)</Chip>
@@ -445,7 +497,7 @@ export default function Reservas() {
                             Marca las horas que quieres ({fmtFechaLarga(fecha)}):
                           </div>
                           {HORAS.map(h => (
-                            <FilaHora key={h} h={h} celda={ocu[fecha].horas[h]} marcada={horas.includes(h)}
+                            <FilaHora key={h} h={h} celda={ocu[fecha].horas[h]} marcada={horas.includes(h)} parcial={esParcial}
                               onClick={() => setHoras(hs => hs.includes(h) ? hs.filter(x => x !== h) : [...hs, h].sort())} />
                           ))}
                         </div>
@@ -511,7 +563,7 @@ export default function Reservas() {
                 </div>
               </Campo>
               <button onClick={buscarLibres} style={boton}>🔎 Buscar aulas libres</button>
-              <Pista>Salen las aulas del centro que a esas horas no tienen clase en el horario ni otra reserva. Lo resuelve el equipo directivo.</Pista>
+              <Pista>Salen las aulas que se pueden pedir y que a esas horas no tienen clase en el horario ni otra reserva. Lo resuelve el equipo directivo.</Pista>
             </div>
 
             {libres === 'no_lectivo' && <div style={nota('#f3f4f6', '#d1d5db', '#4b5563')}>Ese día no es lectivo.</div>}
@@ -548,6 +600,11 @@ export default function Reservas() {
               </div>
             )}
           </div>
+        )}
+
+        {/* ══ OCUPACIÓN (todo el profesorado) ══ */}
+        {vista === 'ocupacion' && (
+          <Ocupacion recursos={recursos} leer={leer} avisar={avisar} hoy={hoy} />
         )}
 
         {/* ══ MIS SOLICITUDES ══ */}
@@ -600,12 +657,19 @@ function BotonRecurso({ r, activo, onClick }) {
   );
 }
 
-function FilaHora({ h, celda, marcada, onClick }) {
+function FilaHora({ h, celda, marcada, onClick, parcial = false }) {
   const e = celda?.estado;
-  const pedible = e === 'libre' || e === 'pendiente';
+  const pedible = e === 'libre' || e === 'pendiente' || (e === 'parcial' && parcial);
   let txt = 'Libre', bg = 'white', borde = '#e5e7eb', color = VERDE;
   if (e === 'clase') { txt = `Clase: ${celda.grupo}${celda.materia ? ' · ' + celda.materia : ''}`; bg = '#f9fafb'; color = '#6b7280'; }
-  if (e === 'reservada') { txt = `Reservada: ${celda.quien}${celda.actividad ? ' · ' + celda.actividad : ''}`; bg = '#fef2f2'; color = ROJO; borde = '#fecaca'; }
+  if (e === 'reservada') {
+    txt = `Reservada${celda.recurso ? ` (${celda.recurso})` : ''}: ${celda.quien}${celda.grupos?.length ? ' · ' + celda.grupos.join(', ') : ''}${celda.actividad ? ' · ' + celda.actividad : ''}`;
+    bg = '#fef2f2'; color = ROJO; borde = '#fecaca';
+  }
+  if (e === 'parcial') {
+    txt = `En uso ${celda.unidades} ${celda.unidades === 1 ? 'unidad' : 'unidades'} (${celda.usos.map(u => u.quien).join(', ')})${parcial ? ' · puedes pedir más unidades' : ' · solo se pueden pedir unidades sueltas'}`;
+    color = AMBAR; if (!parcial) bg = '#fffbeb';
+  }
   if (e === 'pendiente') { txt = `Libre · ya hay ${celda.solicitudes === 1 ? 'otra solicitud pendiente' : celda.solicitudes + ' solicitudes pendientes'}`; color = AMBAR; }
   if (marcada && pedible) { bg = FONDO; borde = COLOR; }
   return (
@@ -730,7 +794,7 @@ function FormDatos({ datos, setDatos, grupos, perfil, material = false, titular 
       </Campo>
       <Campo label={material ? 'Qué vas a usar' : 'Recursos que vas a usar'}>
         <textarea style={{ ...input, minHeight: 50, resize: 'vertical' }} value={datos.recursos_uso} maxLength={1000}
-          placeholder={material ? 'Ej.: el carro completo con los cargadores' : 'Ej.: pantalla croma, micrófonos, proyector…'}
+          placeholder={material ? 'Ej.: con cargadores, para trabajar por parejas' : 'Ej.: pantalla croma, micrófonos, proyector…'}
           onChange={e => set('recursos_uso', e.target.value)} />
       </Campo>
     </>
@@ -761,6 +825,7 @@ function TarjetaSolicitud({ s, hoy, retirar }) {
         </span>
       </div>
       <div style={{ fontSize: 13, color: '#374151', marginTop: 6, textTransform: 'capitalize' }}>{resumen}</div>
+      {s.unidades && <div style={{ fontSize: 12.5, color: AMBAR, fontWeight: 700, marginTop: 3 }}>Parcial: {s.unidades} {s.unidades === 1 ? 'unidad' : 'unidades'}</div>}
       <div style={{ fontSize: 13, color: '#4b5563', marginTop: 4 }}>{s.actividad}</div>
       {s.grupos?.length > 0 && <div style={{ fontSize: 12.5, color: '#6b7280', marginTop: 3 }}>Grupos: {s.grupos.join(', ')}</div>}
       {mezcla && (
@@ -842,7 +907,8 @@ function Gestionar({ gest, recursos, perfil, hoy, post, leer, avisar, recargar }
 
   const subs = [
     { id: 'pendientes', label: '⏳ Pendientes', n: pendientes.length },
-    { id: 'proximas',   label: '📆 Próximas' },
+    { id: 'proximas',   label: '✅ Aceptadas próximas' },
+    { id: 'calendario', label: '📆 Calendario' },
     { id: 'ahora',      label: '📍 Ahora en las aulas' },
     { id: 'registro',   label: '📥 Registro' },
   ];
@@ -873,12 +939,17 @@ function Gestionar({ gest, recursos, perfil, hoy, post, leer, avisar, recargar }
 
       {sub === 'pendientes' && (
         pendientes.length === 0 ? <Vacio texto="No hay solicitudes pendientes." />
-          : pendientes.map(s => <TarjetaResolver key={s.serie_id} s={s} hoy={hoy} post={post} avisar={avisar} recargar={recargar} />)
+          : pendientes.map(s => <TarjetaResolver key={s.serie_id} s={s} hoy={hoy} post={post} avisar={avisar} recargar={recargar}
+              recursos={recursos} leer={leer} />)
       )}
 
       {sub === 'proximas' && (
         proximas.length === 0 ? <Vacio texto="No hay reservas aceptadas próximas." />
           : proximas.map(s => <TarjetaProxima key={s.serie_id} s={s} hoy={hoy} post={post} avisar={avisar} recargar={recargar} />)
+      )}
+
+      {sub === 'calendario' && (
+        <Ocupacion recursos={mios} leer={leer} avisar={avisar} hoy={hoy} inicialId={filtro} />
       )}
 
       {sub === 'ahora' && <AhoraEnAulas leer={leer} avisar={avisar} />}
@@ -897,16 +968,18 @@ function CabeceraGestion({ s }) {
       <div style={{ fontSize: 13.5, color: '#111', marginTop: 4 }}>👤 <strong>{s.solicitante_nombre}</strong> <span style={{ color: '#6b7280', fontSize: 12.5 }}>· {s.solicitante_email}</span></div>
       <div style={{ fontSize: 13, color: '#374151', marginTop: 4 }}>{s.actividad}</div>
       {s.grupos?.length > 0 && <div style={{ fontSize: 12.5, color: '#6b7280', marginTop: 3 }}>Grupos: {s.grupos.join(', ')}</div>}
+      {s.unidades && <div style={{ fontSize: 12.5, color: AMBAR, fontWeight: 700, marginTop: 3 }}>Parcial: {s.unidades} {s.unidades === 1 ? 'unidad' : 'unidades'}</div>}
       {s.recursos_uso && <div style={{ fontSize: 12.5, color: '#6b7280', marginTop: 3 }}>Usará: {s.recursos_uso}</div>}
     </>
   );
 }
 
-function TarjetaResolver({ s, hoy, post, avisar, recargar }) {
+function TarjetaResolver({ s, hoy, post, avisar, recargar, recursos, leer }) {
   const pend = s.filas.filter(f => f.estado === 'pendiente');
   const [marcadas, setMarcadas] = useState(() => pend.map(f => f.id));
   const [motivo, setMotivo] = useState('');
   const [enviando, setEnviando] = useState(false);
+  const [verCal, setVerCal] = useState(false);
   const alternar = id => setMarcadas(m => m.includes(id) ? m.filter(x => x !== id) : [...m, id]);
   const quitadas = pend.filter(f => !marcadas.includes(f.id));
 
@@ -930,6 +1003,17 @@ function TarjetaResolver({ s, hoy, post, avisar, recargar }) {
   return (
     <div style={{ ...tarjeta, borderLeft: '5px solid #fcd34d', padding: 16 }}>
       <CabeceraGestion s={s} />
+      {s.recurso_id !== 'LIBRES' && (
+        <div style={{ marginTop: 10 }}>
+          <button onClick={() => setVerCal(v => !v)} style={botonSec}>{verCal ? '▲ Ocultar calendario' : '📆 Ver el calendario del recurso'}</button>
+          {verCal && (
+            <div style={{ marginTop: 10 }}>
+              <Ocupacion recursos={recursos.filter(r => r.id === s.recurso_id)} leer={leer} avisar={avisar} hoy={hoy}
+                inicialId={s.recurso_id} inicialFecha={pend[0]?.fecha} marcar={pend} incrustado />
+            </div>
+          )}
+        </div>
+      )}
       <div style={{ fontSize: 12.5, fontWeight: 600, color: '#4b5563', margin: '12px 0 6px' }}>
         {pend.length === 1 ? 'Hora pedida:' : `${pend.length} horas pedidas. Desmarca las que quieras quitar:`}
       </div>
@@ -978,10 +1062,12 @@ function TarjetaProxima({ s, hoy, post, avisar, recargar }) {
   }
 
   function anular(ids) {
-    const motivo = prompt(ids.length === 1 ? 'Motivo para anular esta hora:' : `Motivo para anular las ${ids.length} horas que quedan:`);
+    const motivo = prompt(ids.length === 1
+      ? 'Cancelar esta hora ya concedida. Motivo (le llegará al profesor):'
+      : `Cancelar las ${ids.length} horas que quedan. Motivo (le llegará al profesor):`);
     if (motivo == null) return;
     if (!motivo.trim()) return avisar('Hay que escribir el motivo.');
-    hacer('anular', { ids, motivo: motivo.trim() }, 'Anulada. Se ha avisado al profesor.');
+    hacer('anular', { ids, motivo: motivo.trim() }, 'Reserva cancelada. Se ha avisado al profesor con el motivo.');
   }
 
   function editarActividad() {
@@ -996,7 +1082,7 @@ function TarjetaProxima({ s, hoy, post, avisar, recargar }) {
       <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
         {vivas.length > 6 && <button onClick={() => setAbierta(a => !a)} style={botonSec}>{abierta ? '▲ Ocultar' : `▼ Ver las ${vivas.length} horas`}</button>}
         <button onClick={editarActividad} style={botonSec}>✏️ Cambiar actividad</button>
-        <button onClick={() => anular(vivas.map(f => f.id))} style={{ ...botonSec, color: ROJO }}>🚫 Anular todo lo que queda</button>
+        <button onClick={() => anular(vivas.map(f => f.id))} style={{ ...botonSec, color: ROJO }}>🚫 Cancelar (denegar) la reserva</button>
       </div>
       {abierta && (
         <div style={{ marginTop: 10, display: 'grid', gap: 4 }}>
@@ -1017,7 +1103,7 @@ function TarjetaProxima({ s, hoy, post, avisar, recargar }) {
                   <span style={{ width: 30, fontWeight: 700 }}>{f.hora}ª</span>
                   <span style={{ flex: 1, color: '#6b7280' }}>{TRAMOS[f.hora]}</span>
                   <button onClick={() => setEditando({ id: f.id, fecha: f.fecha, hora: f.hora })} title="Cambiar día u hora" style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 14 }}>✏️</button>
-                  <button onClick={() => anular([f.id])} title="Anular esta hora" style={{ background: 'none', border: 'none', color: ROJO, cursor: 'pointer', fontSize: 15 }}>×</button>
+                  <button onClick={() => anular([f.id])} title="Cancelar esta hora" style={{ background: 'none', border: 'none', color: ROJO, cursor: 'pointer', fontSize: 15 }}>×</button>
                 </div>
               )}
             </div>
@@ -1050,7 +1136,7 @@ function AhoraEnAulas({ leer, avisar }) {
           <div style={{ flex: 1, fontSize: 13 }}>
             {filas.length === 0 ? <span style={{ color: '#9ca3af' }}>Sin reservas</span> : filas.map(r => (
               <div key={r.id} style={{ marginBottom: 3 }}>
-                <strong>{r.recurso}{r.aula_libre ? ` · ${r.aula_libre}` : ''}</strong> — {r.solicitante_nombre}
+                <strong>{r.recurso}{r.aula_libre ? ` · ${r.aula_libre}` : ''}{r.unidades ? ` (${r.unidades} uds.)` : ''}</strong> — {r.solicitante_nombre}
                 <span style={{ color: '#6b7280' }}> · {(r.grupos || []).join(', ')} · {r.actividad}</span>
               </div>
             ))}
@@ -1077,10 +1163,10 @@ function Registro({ leer, avisar, hoy }) {
   }
 
   function descargar() {
-    const cab = ['Fecha', 'Hora', 'Recurso', 'Aula', 'Profesor', 'Correo', 'Actividad', 'Grupos', 'Recursos usados', 'Estado', 'Motivo'];
+    const cab = ['Fecha', 'Hora', 'Recurso', 'Aula', 'Unidades', 'Profesor', 'Correo', 'Actividad', 'Grupos', 'Recursos usados', 'Estado', 'Motivo'];
     const esc = v => `"${String(v ?? '').replace(/"/g, '""').replace(/\r?\n/g, ' ')}"`;
     const lineas = (filas || []).map(r => [
-      r.fecha, `${r.hora}ª`, r.recurso, r.aula_libre || '', r.solicitante_nombre, r.solicitante_email,
+      r.fecha, `${r.hora}ª`, r.recurso, r.aula_libre || '', r.unidades || '', r.solicitante_nombre, r.solicitante_email,
       r.actividad, (r.grupos || []).join(', '), r.recursos_uso || '', ESTADOS[r.estado]?.label || r.estado, r.motivo || '',
     ].map(esc).join(';'));
     const csv = '﻿' + [cab.map(esc).join(';'), ...lineas].join('\r\n');
@@ -1111,6 +1197,141 @@ function Registro({ leer, avisar, hoy }) {
       )}
       <Pista>Una fila por hora reservada, con quién, para qué, con qué grupos y cómo terminó.</Pista>
     </div>
+  );
+}
+
+// ─── Ocupación semanal de un recurso ──────────────────────────────
+// La ve todo el profesorado (profesor, horas y grupos de las reservas
+// aceptadas). La actividad solo llega si quien mira gestiona el recurso.
+// En gestión se usa también dentro de una solicitud pendiente, marcando
+// las horas pedidas (marcar).
+
+function sumarF(f, n) {
+  const d = new Date(f + 'T12:00:00');
+  d.setDate(d.getDate() + n);
+  return iso(d.getFullYear(), d.getMonth(), d.getDate());
+}
+function lunesDe(f) {
+  const d = new Date(f + 'T12:00:00');
+  return sumarF(f, -((d.getDay() + 6) % 7));
+}
+
+function Ocupacion({ recursos, leer, avisar, hoy, inicialId = '', inicialFecha = '', marcar = [], incrustado = false }) {
+  const opciones = recursos.filter(r => r.tipo !== 'libres');
+  const [rid, setRid] = useState(inicialId && opciones.some(r => r.id === inicialId) ? inicialId : (opciones[0]?.id || ''));
+  const [lunes, setLunes] = useState(() => lunesDe(inicialFecha && inicialFecha > hoy ? inicialFecha : hoy));
+  const [dias, setDias] = useState(null);
+  const r = opciones.find(x => x.id === rid);
+  const viernes = sumarF(lunes, 4);
+  const semana = [0, 1, 2, 3, 4].map(i => sumarF(lunes, i));
+  const pedidas = new Set(marcar.map(f => `${f.fecha}|${f.hora}`));
+
+  useEffect(() => {
+    if (!rid) return;
+    let vivo = true;
+    setDias(null);
+    leer(`vista=ocupacion&recurso=${encodeURIComponent(rid)}&desde=${lunes}&hasta=${viernes}`)
+      .then(d => { if (vivo) setDias(d?.dias || {}); })
+      .catch(e => avisar(e.message));
+    return () => { vivo = false; };
+  }, [rid, lunes]);
+
+  if (!opciones.length) return <Vacio texto="No hay recursos que mostrar." />;
+
+  const fmtCorto = f => new Date(f + 'T12:00:00').toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
+
+  return (
+    <div style={incrustado ? { border: '1.5px solid #e5e7eb', borderRadius: 12, padding: 10 } : tarjeta}>
+      {!incrustado && <Sub2>¿Quién tiene reservada cada aula o recurso?</Sub2>}
+      {opciones.length > 1 && (
+        <select style={{ ...input, maxWidth: 420, marginBottom: 10 }} value={rid} onChange={e => setRid(e.target.value)}>
+          {opciones.map(o => <option key={o.id} value={o.id}>{ICONOS[o.tipo] || '🏫'} {o.nombre}</option>)}
+        </select>
+      )}
+      {r && !incrustado && <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 10 }}>Responsable: <strong>{r.responsable}</strong></div>}
+
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+        <button onClick={() => setLunes(l => sumarF(l, -7))} style={botonSec}>‹</button>
+        <div style={{ fontWeight: 700, fontSize: 13.5, color: '#111' }}>
+          Semana del {fmtCorto(lunes)} al {fmtCorto(viernes)}
+          {lunes !== lunesDe(hoy) && (
+            <button onClick={() => setLunes(lunesDe(hoy))} style={{ ...botonSec, padding: '3px 9px', marginLeft: 8, fontSize: 11.5 }}>Hoy</button>
+          )}
+        </div>
+        <button onClick={() => setLunes(l => sumarF(l, 7))} style={botonSec}>›</button>
+      </div>
+
+      {!dias ? <div style={{ color: '#888', fontSize: 13, padding: 14, textAlign: 'center' }}>⏳ Cargando…</div> : (
+        <div style={{ display: 'grid', gridTemplateColumns: '38px repeat(5, minmax(0, 1fr))', gap: 3 }}>
+          <div />
+          {semana.map(f => (
+            <div key={f} style={{
+              textAlign: 'center', fontSize: 11.5, fontWeight: 700, padding: '4px 0', borderRadius: 6,
+              color: f === hoy ? 'white' : '#4b5563', backgroundColor: f === hoy ? COLOR : 'transparent', textTransform: 'capitalize',
+            }}>
+              {new Date(f + 'T12:00:00').toLocaleDateString('es-ES', { weekday: 'short' })} {Number(f.slice(8))}
+            </div>
+          ))}
+          {HORAS.map(h => (
+            <FilaSemana key={h} h={h} semana={semana} dias={dias} pedidas={pedidas} />
+          ))}
+        </div>
+      )}
+
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 10, fontSize: 11.5, color: '#6b7280' }}>
+        <Leyenda bg="white" borde="#d1d5db">Libre</Leyenda>
+        <Leyenda bg="#fef2f2" borde="#fecaca">Reservada</Leyenda>
+        <Leyenda bg="#fffbeb" borde="#fcd34d">Unidades sueltas / pendiente</Leyenda>
+        <Leyenda bg="#f3f4f6" borde="#e5e7eb">Clase o no lectivo</Leyenda>
+        {marcar.length > 0 && <Leyenda bg="white" borde={COLOR}>Lo que se pide</Leyenda>}
+      </div>
+    </div>
+  );
+}
+
+function FilaSemana({ h, semana, dias, pedidas }) {
+  return (
+    <>
+      <div style={{ fontSize: 12, fontWeight: 800, color: '#111', paddingTop: 6 }}>
+        {h}ª
+        <div style={{ fontSize: 9.5, fontWeight: 400, color: '#9ca3af', lineHeight: 1.1 }}>{TRAMOS[h].split('–')[0]}</div>
+      </div>
+      {semana.map(f => {
+        const c = dias[f]?.horas?.[h] || { estado: 'no_lectivo' };
+        const pedida = pedidas.has(`${f}|${h}`);
+        let bg = 'white', borde = '#e5e7eb', color = '#9ca3af', contenido = 'Libre';
+        if (c.estado === 'no_lectivo') { bg = '#f3f4f6'; borde = '#f3f4f6'; contenido = '—'; }
+        if (c.estado === 'clase') { bg = '#f3f4f6'; color = '#6b7280'; contenido = <>Clase<br /><span style={{ fontWeight: 400 }}>{c.grupo}</span></>; }
+        if (c.estado === 'pendiente') { bg = '#fffbeb'; borde = '#fcd34d'; color = AMBAR; contenido = `Libre · ${c.solicitudes} pend.`; }
+        if (c.estado === 'reservada') {
+          bg = '#fef2f2'; borde = '#fecaca'; color = ROJO;
+          contenido = (
+            <>
+              {c.recurso && <div style={{ fontSize: 9.5, opacity: 0.8 }}>{c.recurso.replace(/^Aula A\d+ /, '')}</div>}
+              <div>{c.quien}</div>
+              {c.grupos?.length > 0 && <div style={{ fontWeight: 400, color: '#4b5563' }}>{c.grupos.join(', ')}</div>}
+              {c.actividad && <div style={{ fontWeight: 400, color: '#6b7280', fontStyle: 'italic' }}>{c.actividad}</div>}
+            </>
+          );
+        }
+        if (c.estado === 'parcial') {
+          bg = '#fffbeb'; borde = '#fcd34d'; color = AMBAR;
+          contenido = c.usos.map((u, i) => (
+            <div key={i} style={{ marginBottom: 2 }}>
+              {u.unidades} uds. · {u.quien}
+              {u.grupos?.length > 0 && <span style={{ fontWeight: 400, color: '#4b5563' }}> · {u.grupos.join(', ')}</span>}
+            </div>
+          ));
+        }
+        return (
+          <div key={f} style={{
+            minHeight: 40, padding: '4px 5px', borderRadius: 6, fontSize: 10.5, lineHeight: 1.25, fontWeight: 600,
+            backgroundColor: bg, color, border: `${pedida ? 2.5 : 1}px solid ${pedida ? COLOR : borde}`,
+            overflowWrap: 'anywhere',
+          }}>{contenido}</div>
+        );
+      })}
+    </>
   );
 }
 

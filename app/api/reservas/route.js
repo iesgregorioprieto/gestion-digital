@@ -28,15 +28,34 @@ export const dynamic = 'force-dynamic';
  * Una fila por hora reservada. Las filas de una misma solicitud
  * comparten serie_id. Las horas con clase del horario (aula entre
  * paréntesis en Peñalara) salen ocupadas y no se pueden reservar.
- * Los carros se piden completos: un recurso, una reserva por hora.
  *
- * «Aulas libres» (recurso LIBRES): cualquier aula del horario que a esa
- * hora no tenga clase ni otra reserva; aula_libre guarda cuál.
+ * Mejoras de dic. 2026 (documento «Propuestas de mejoras»):
+ *   · Material total o parcial: unidades = null es el material completo;
+ *     con número son unidades sueltas. Varias parciales pueden coincidir
+ *     a la misma hora (decide el responsable); una total no convive con
+ *     ninguna otra.
+ *   · Recursos con el mismo aula_horario comparten espacio (A143 Aula
+ *     del Futuro y A143 Aula RADIO): cada responsable acepta lo suyo, pero
+ *     una reserva aceptada en uno bloquea el otro a esa hora.
+ *   · El profesor que anula una reserva ya aceptada da el motivo.
+ *   · Todo el profesorado ve en «Ocupación» quién tiene cada recurso
+ *     (profesor, horas y grupos; la actividad solo la ve quien lo gestiona).
+ *
+ * «Aulas libres» (recurso LIBRES): solo las aulas de AULAS_LIBRES que a
+ * esa hora no tengan clase ni otra reserva; aula_libre guarda cuál.
  *
  * Las tablas están cerradas al navegador: todo pasa por aquí.
  */
 
 const HORAS = [1, 2, 3, 4, 5, 6];
+
+// Aulas que se pueden pedir en «Aulas libres» (lista del documento de mejoras, dic. 2026)
+const AULAS_LIBRES = [
+  'A222', 'A223', 'A225', 'A224', 'C102', 'A206', 'A204', 'A202', 'A203', 'A207',
+  'A205', 'A012', 'A014', 'A044', 'G102', 'A209', 'A042', 'A005', 'A017', 'A016',
+  'A117', 'A115', 'A027', 'A107', 'A110', 'A201', 'A111', 'A113',
+].sort();
+
 // Minutos desde medianoche de cada hora (para «Ahora en las aulas»)
 const FRANJAS = {
   1: [510, 565], 2: [565, 620], 3: [620, 675],
@@ -128,7 +147,9 @@ async function idsResponsables(sb, recurso) {
 
 async function avisar(sb, ids, titulo, cuerpo, url) {
   try {
-    await enviarPushA(sb, ids, { titulo, cuerpo, url });
+    const unicos = [...new Set((ids || []).filter(Boolean))];
+    if (!unicos.length) return;
+    await enviarPushA(sb, unicos, { titulo, cuerpo, url });
   } catch (e) {
     console.error('[reservas] push:', e?.message);
   }
@@ -178,10 +199,20 @@ function noLectivo(fecha, periodos) {
   return finDeSemana(fecha) || periodos.some(p => fecha >= p.fecha_inicio && fecha <= (p.fecha_fin || p.fecha_inicio));
 }
 
-/** Reservas vivas (pendientes y aceptadas) de un recurso en un rango */
-async function reservasVivas(sb, recursoId, desde, hasta, aulaLibre = null) {
+/**
+ * Recursos que comparten espacio con este (mismo aula_horario), él incluido.
+ * P. ej. A143 Aula del Futuro y A143 Aula RADIO.
+ */
+function hermanos(lista, recurso) {
+  const aula = recurso?.aula_horario ? normalizaAula(recurso.aula_horario) : '';
+  if (!aula || recurso.tipo === 'libres') return [recurso];
+  return lista.filter(r => r.id === recurso.id || (r.aula_horario && normalizaAula(r.aula_horario) === aula && r.tipo !== 'libres'));
+}
+
+/** Reservas vivas (pendientes y aceptadas) de uno o varios recursos en un rango */
+async function reservasVivas(sb, recursoIds, desde, hasta, aulaLibre = null) {
   let q = sb.from('reservas').select('*')
-    .eq('recurso_id', recursoId).gte('fecha', desde).lte('fecha', hasta)
+    .in('recurso_id', recursoIds).gte('fecha', desde).lte('fecha', hasta)
     .in('estado', ['pendiente', 'aceptada']);
   if (aulaLibre) q = q.eq('aula_libre', aulaLibre);
   const { data, error } = await q;
@@ -189,20 +220,35 @@ async function reservasVivas(sb, recursoId, desde, hasta, aulaLibre = null) {
   return data || [];
 }
 
+const uds = n => `${n} ${n === 1 ? 'unidad' : 'unidades'}`;
+
 /**
  * Ocupación de un recurso día a día y hora a hora.
  * Devuelve { 'AAAA-MM-DD': { noLectivo, horas: { 1: {estado, ...}, ... } } }
- *   estado: 'libre' | 'clase' | 'reservada' | 'pendiente'
- * En 'pendiente' la hora sigue pudiéndose pedir: decide el responsable.
+ *   estado: 'libre' | 'clase' | 'reservada' | 'parcial' | 'pendiente' | 'no_lectivo'
+ *   · reservada: hay una reserva aceptada completa (de este recurso o de
+ *     otro que comparte el espacio). No se puede pedir.
+ *   · parcial: material con unidades sueltas ya aceptadas. Se pueden pedir
+ *     más unidades sueltas, pero no el material completo.
+ *   · pendiente: libre con solicitudes sin resolver; decide el responsable.
+ * La actividad solo va si verActividad (quien gestiona el recurso).
  */
-async function ocupacion(sb, recurso, desde, hasta, aulaLibre = null) {
+async function ocupacion(sb, recurso, desde, hasta, aulaLibre = null, { lista = [], verActividad = true } = {}) {
+  const grupo = aulaLibre ? [recurso] : hermanos(lista, recurso);
+  const nombrePorId = Object.fromEntries(grupo.map(r => [r.id, r.nombre]));
   const [periodos, clases, vivas] = await Promise.all([
     periodosNoLectivos(sb),
     recurso.aula_horario || aulaLibre ? clasesPorAula(sb) : Promise.resolve(new Map()),
-    reservasVivas(sb, recurso.id, desde, hasta, aulaLibre),
+    reservasVivas(sb, grupo.map(r => r.id), desde, hasta, aulaLibre),
   ]);
   const aula = aulaLibre || recurso.aula_horario;
   const delAula = aula ? clases.get(normalizaAula(aula)) || new Map() : new Map();
+  const quienEs = r => ({
+    quien: r.solicitante_nombre, grupos: r.grupos || [],
+    ...(r.unidades ? { unidades: r.unidades } : {}),
+    ...(r.recurso_id !== recurso.id ? { recurso: nombrePorId[r.recurso_id] || r.recurso_id } : {}),
+    ...(verActividad ? { actividad: r.actividad } : {}),
+  });
 
   const salida = {};
   for (let f = desde, n = 0; f <= hasta && n < 400; f = sumarDias(f, 1), n++) {
@@ -211,12 +257,17 @@ async function ocupacion(sb, recurso, desde, hasta, aulaLibre = null) {
       if (dia.noLectivo) { dia.horas[h] = { estado: 'no_lectivo' }; continue; }
       const clase = delAula.get(`${diaSemanaEs(f)}|${h}`);
       if (clase) { dia.horas[h] = { estado: 'clase', grupo: clase.grupo, materia: clase.materia }; continue; }
-      const acep = vivas.find(r => r.fecha === f && r.hora === h && r.estado === 'aceptada');
-      if (acep) {
-        dia.horas[h] = { estado: 'reservada', quien: acep.solicitante_nombre, actividad: acep.actividad, grupos: acep.grupos };
+      const acep = vivas.filter(r => r.fecha === f && r.hora === h && r.estado === 'aceptada');
+      const completa = acep.find(r => !r.unidades);
+      if (completa) { dia.horas[h] = { estado: 'reservada', ...quienEs(completa) }; continue; }
+      const pend = vivas.filter(r => r.fecha === f && r.hora === h && r.estado === 'pendiente' && r.recurso_id === recurso.id);
+      if (acep.length) {
+        dia.horas[h] = {
+          estado: 'parcial', unidades: acep.reduce((s, r) => s + (r.unidades || 0), 0),
+          usos: acep.map(quienEs), solicitudes: pend.length,
+        };
         continue;
       }
-      const pend = vivas.filter(r => r.fecha === f && r.hora === h && r.estado === 'pendiente');
       dia.horas[h] = pend.length ? { estado: 'pendiente', solicitudes: pend.length } : { estado: 'libre' };
     }
     salida[f] = dia;
@@ -224,9 +275,33 @@ async function ocupacion(sb, recurso, desde, hasta, aulaLibre = null) {
   return salida;
 }
 
-/** Todas las aulas que salen en el horario (para «Aulas libres») */
-function aulasDelHorario(clases) {
-  return [...clases.keys()].filter(a => describirAula(a)).sort();
+/**
+ * ¿Choca una hora con alguna reserva aceptada (de este recurso o de los que
+ * comparten su espacio)? unidades = null pide el recurso completo.
+ * Devuelve el texto del problema o null.
+ */
+async function conflictoReserva(sb, ids, fecha, hora, aulaLibre, unidades, ignorarIds = []) {
+  let q = sb.from('reservas').select('id, solicitante_nombre, unidades')
+    .in('recurso_id', ids).eq('fecha', fecha).eq('hora', hora).eq('estado', 'aceptada');
+  if (aulaLibre) q = q.eq('aula_libre', aulaLibre);
+  const { data, error } = await q;
+  if (error) throw new Error(error.message);
+  const otras = (data || []).filter(r => !ignorarIds.includes(r.id));
+  const completa = otras.find(r => !r.unidades);
+  if (completa) return `El ${fecha} a ${hora}ª ya está reservada (${completa.solicitante_nombre})`;
+  if (!unidades && otras.length) {
+    const total = otras.reduce((s, r) => s + (r.unidades || 0), 0);
+    return `El ${fecha} a ${hora}ª ya hay ${uds(total)} reservadas (${otras.map(r => r.solicitante_nombre).join(', ')}): pide solo unidades sueltas`;
+  }
+  return null;
+}
+
+/** Ids de los responsables de los recursos que comparten espacio con este (sin él) */
+async function idsResponsablesHermanos(sb, lista, recurso) {
+  const otros = hermanos(lista, recurso).filter(r => r.id !== recurso.id);
+  const ids = [];
+  for (const r of otros) ids.push(...(await idsResponsables(sb, r)));
+  return [...new Set(ids)];
 }
 
 /** Agrupa filas por solicitud (serie_id) para las pantallas */
@@ -246,6 +321,7 @@ function porSolicitud(filas, recursosPorId) {
         actividad: r.actividad,
         grupos: r.grupos,
         recursos_uso: r.recursos_uso,
+        unidades: r.unidades || null,
         creada_en: r.creada_en,
         filas: [],
       });
@@ -328,7 +404,10 @@ export async function GET(request) {
       if (!recurso) return Response.json({ error: 'Recurso desconocido' }, { status: 400 });
       if (!esFecha(desde) || !esFecha(hasta) || hasta < desde) return Response.json({ error: 'Fechas no válidas' }, { status: 400 });
       if (recurso.tipo === 'libres' && !aula) return Response.json({ error: 'Elige el aula' }, { status: 400 });
-      return Response.json({ ...perfil, dias: await ocupacion(sb, recurso, desde, hasta, aula) });
+      if (sumarDias(desde, 62) < hasta) return Response.json({ error: 'Rango demasiado largo' }, { status: 400 });
+      // La actividad solo la ve quien gestiona el recurso (o uno que comparte su espacio)
+      const verActividad = hermanos(lista, recurso).some(r => misRecursos.includes(r.id));
+      return Response.json({ ...perfil, dias: await ocupacion(sb, recurso, desde, hasta, aula, { lista, verActividad }) });
     }
 
     if (vista === 'libres') {
@@ -339,11 +418,11 @@ export async function GET(request) {
       if (noLectivo(fecha, periodos)) return Response.json({ ...perfil, aulas: [], noLectivo: true });
       const { data: ocupadas } = await sb.from('reservas').select('recurso_id, aula_libre, hora')
         .eq('fecha', fecha).eq('estado', 'aceptada').in('hora', horas);
-      // Las aulas diversificadas no salen aquí: se piden en su propia opción
+      // Solo las aulas de la lista; las diversificadas se piden en su propia opción
       const propias = new Set(lista.filter(r => r.aula_horario).map(r => normalizaAula(r.aula_horario)));
       const dia = diaSemanaEs(fecha);
-      const aulas = aulasDelHorario(clases).filter(a => !propias.has(a) && horas.every(h =>
-        !clases.get(a).has(`${dia}|${h}`)
+      const aulas = AULAS_LIBRES.filter(a => !propias.has(a) && horas.every(h =>
+        !clases.get(a)?.has(`${dia}|${h}`)
         && !(ocupadas || []).some(o => o.hora === h && o.recurso_id === 'LIBRES' && o.aula_libre === a)
       )).map(a => ({ aula: a, ...describirAula(a) }));
       return Response.json({ ...perfil, aulas });
@@ -409,10 +488,11 @@ export async function GET(request) {
 // ─────────────────────────────────────────────────────────────────────
 
 /** Comprueba que cada (fecha, hora) se puede reservar. Devuelve el primer problema o null. */
-async function comprobarHuecos(sb, recurso, fechas, horas, aulaLibre, ignorarIds = []) {
+async function comprobarHuecos(sb, recurso, fechas, horas, aulaLibre, ignorarIds = [], { lista = [], unidades = null } = {}) {
   const hoy = ahoraEnCentro().fecha;
   const desde = fechas[0], hasta = fechas[fechas.length - 1];
-  const ocu = await ocupacion(sb, recurso, desde, hasta, aulaLibre);
+  const ocu = await ocupacion(sb, recurso, desde, hasta, aulaLibre, { lista });
+  const ids = aulaLibre ? [recurso.id] : hermanos(lista, recurso).map(r => r.id);
   for (const f of fechas) {
     if (f < hoy) return `El ${f} ya ha pasado`;
     for (const h of horas) {
@@ -420,14 +500,10 @@ async function comprobarHuecos(sb, recurso, fechas, horas, aulaLibre, ignorarIds
       if (!c) return `No se pudo comprobar el ${f}`;
       if (c.estado === 'no_lectivo') return `El ${f} no es lectivo`;
       if (c.estado === 'clase') return `El ${f} a ${h}ª hay clase en esa aula (${c.grupo})`;
-      if (c.estado === 'reservada') {
-        // ¿Es una de las que se están modificando?
-        let q = sb.from('reservas').select('id').eq('recurso_id', recurso.id)
-          .eq('fecha', f).eq('hora', h).eq('estado', 'aceptada');
-        if (aulaLibre) q = q.eq('aula_libre', aulaLibre);
-        const { data } = await q;
-        const otras = (data || []).filter(r => !ignorarIds.includes(r.id));
-        if (otras.length) return `El ${f} a ${h}ª ya está reservada (${c.quien})`;
+      if (c.estado === 'reservada' || c.estado === 'parcial') {
+        // Se mira fila a fila por si alguna es la que se está modificando
+        const problema = await conflictoReserva(sb, ids, f, h, aulaLibre, unidades, ignorarIds);
+        if (problema) return problema;
       }
     }
   }
@@ -438,8 +514,11 @@ function datosSolicitud(d) {
   const fechas = [...new Set((d.fechas || []).filter(esFecha))].sort();
   const horas = [...new Set((d.horas || []).map(Number).filter(h => HORAS.includes(h)))].sort((a, b) => a - b);
   const grupos = (Array.isArray(d.grupos) ? d.grupos : []).map(g => texto(g, 80)).filter(Boolean).slice(0, 20);
+  // Material: sin número = completo; con número = parcial (unidades sueltas)
+  const n = Number(d.unidades);
   return {
     fechas, horas, grupos,
+    unidades: Number.isInteger(n) && n >= 1 && n <= 99 ? n : null,
     actividad: texto(d.actividad, 1000),
     recursos_uso: texto(d.recursos_uso, 1000) || null,
     aula_libre: d.aula_libre ? normalizaAula(d.aula_libre) : null,
@@ -475,9 +554,13 @@ export async function POST(request) {
         if (lista.some(r => r.aula_horario && normalizaAula(r.aula_horario) === s.aula_libre)) {
           return Response.json({ error: 'Esa aula tiene su propia opción en la lista: pídela desde ahí' }, { status: 400 });
         }
+        if (!AULAS_LIBRES.includes(s.aula_libre)) {
+          return Response.json({ error: 'Esa aula no está entre las que se pueden pedir' }, { status: 400 });
+        }
       } else {
         s.aula_libre = null;
       }
+      if (recurso.tipo !== 'material') s.unidades = null;
       if (s.fechas.length * s.horas.length > 400) return Response.json({ error: 'Demasiadas horas en una sola solicitud' }, { status: 400 });
 
       // Alta directa: solo quien gestiona el recurso, y puede ponerla a nombre de otro
@@ -490,7 +573,7 @@ export async function POST(request) {
         }
       }
 
-      const problema = await comprobarHuecos(sb, recurso, s.fechas, s.horas, s.aula_libre);
+      const problema = await comprobarHuecos(sb, recurso, s.fechas, s.horas, s.aula_libre, [], { lista, unidades: s.unidades });
       if (problema) return Response.json({ error: problema }, { status: 409 });
 
       const serie = randomUUID();
@@ -498,7 +581,7 @@ export async function POST(request) {
       const filas = s.fechas.flatMap(fecha => s.horas.map(hora => ({
         recurso_id: recurso.id, aula_libre: s.aula_libre, fecha, hora,
         profesor_id: titular.id, solicitante_nombre: nombreDe(titular), solicitante_email: titular.email || '',
-        actividad: s.actividad, grupos: s.grupos, recursos_uso: s.recursos_uso,
+        actividad: s.actividad, grupos: s.grupos, recursos_uso: s.recursos_uso, unidades: s.unidades,
         serie_id: serie, estado,
         ...(estado === 'aceptada' ? { resuelta_por: sesion.id, resuelta_en: ahora } : {}),
       })));
@@ -508,14 +591,16 @@ export async function POST(request) {
         throw new Error(error.message);
       }
 
-      const nombreRecurso = recurso.nombre + (s.aula_libre ? ` (${s.aula_libre})` : '');
+      const nombreRecurso = recurso.nombre + (s.aula_libre ? ` (${s.aula_libre})` : '')
+        + (s.unidades ? ` (${uds(s.unidades)})` : '');
       const resumen = resumenDias(filas);
       if (accion === 'solicitar') {
         const ids = (await idsResponsables(sb, recurso)).filter(id => id !== sesion.id);
         await avisar(sb, ids, '📅 Nueva solicitud de reserva',
           `${nombreDe(yo)} pide ${nombreRecurso}: ${resumen}`, '/reservas?vista=gestion');
       } else {
-        const ids = [titular.id, ...(await idsResponsables(sb, recurso)), ...(await idsDirectivos(sb))]
+        const ids = [titular.id, ...(await idsResponsables(sb, recurso)), ...(await idsDirectivos(sb)),
+          ...(await idsResponsablesHermanos(sb, lista, recurso))]
           .filter(id => id !== sesion.id);
         await avisar(sb, ids, '📅 Reserva dada de alta',
           `${nombreRecurso} para ${nombreDe(titular)}: ${resumen}`, '/reservas?vista=mias');
@@ -531,21 +616,28 @@ export async function POST(request) {
     if (!filasSerie?.length) return Response.json({ error: 'No existe esa solicitud' }, { status: 404 });
     const base = filasSerie[0];
     const recurso = porId[base.recurso_id];
-    const nombreRecurso = (recurso?.nombre || base.recurso_id) + (base.aula_libre ? ` (${base.aula_libre})` : '');
+    const nombreRecurso = (recurso?.nombre || base.recurso_id) + (base.aula_libre ? ` (${base.aula_libre})` : '')
+      + (base.unidades ? ` (${uds(base.unidades)})` : '');
 
-    // ─── El profesor retira su solicitud (o la anula ya aceptada) ───
+    // ─── El profesor retira su solicitud o anula la reserva ya aceptada ───
+    // Si ya estaba aceptada, el motivo es obligatorio y se avisa al responsable
     if (accion === 'retirar') {
       if (base.profesor_id !== sesion.id) return Response.json({ error: 'No es tuya' }, { status: 403 });
       const vivas = filasSerie.filter(f => ['pendiente', 'aceptada'].includes(f.estado)
         && (!d.ids?.length || d.ids.includes(f.id)));
       if (!vivas.length) return Response.json({ error: 'No queda nada que anular' }, { status: 400 });
+      const habiaAceptadas = vivas.some(f => f.estado === 'aceptada');
+      const motivo = texto(d.motivo, 1000);
+      if (habiaAceptadas && !motivo) return Response.json({ error: 'Escribe el motivo de la anulación: se le enviará al responsable' }, { status: 400 });
       const { error } = await sb.from('reservas').update({
-        estado: 'anulada', motivo: 'Anulada por el profesor', resuelta_por: sesion.id, resuelta_en: ahora,
+        estado: 'anulada', motivo: motivo ? `Anulada por el profesor: ${motivo}` : 'Retirada por el profesor',
+        resuelta_por: sesion.id, resuelta_en: ahora,
       }).in('id', vivas.map(f => f.id));
       if (error) throw new Error(error.message);
-      if (vivas.some(f => f.estado === 'aceptada')) {
+      if (habiaAceptadas) {
         const ids = (await idsResponsables(sb, recurso)).filter(id => id !== sesion.id);
-        await avisar(sb, ids, '📅 Reserva anulada', `${nombreDe(yo)} anula ${nombreRecurso}: ${resumenDias(vivas)}`, '/reservas?vista=gestion');
+        await avisar(sb, ids, '📅 Reserva anulada por el profesor',
+          `${nombreDe(yo)} anula ${nombreRecurso}: ${resumenDias(vivas)}. Motivo: ${motivo}`, '/reservas?vista=gestion');
       }
       return Response.json({ ok: true });
     }
@@ -566,8 +658,14 @@ export async function POST(request) {
       const aceptar = pendientes.filter(f => !quitar.has(f.id));
       const denegar = pendientes.filter(f => quitar.has(f.id));
       const conflictos = [];
+      const idsEspacio = base.aula_libre ? [recurso.id] : hermanos(lista, recurso).map(r => r.id);
 
       for (const f of aceptar) {
+        // El índice único no ve las parciales ni el espacio compartido: se mira aquí
+        if (await conflictoReserva(sb, idsEspacio, f.fecha, f.hora, f.aula_libre, f.unidades, [f.id])) {
+          conflictos.push(f);
+          continue;
+        }
         const { data: act, error } = await sb.from('reservas')
           .update({ estado: 'aceptada', motivo: null, resuelta_por: sesion.id, resuelta_en: ahora })
           .eq('id', f.id).eq('estado', 'pendiente').select('id');
@@ -595,6 +693,12 @@ export async function POST(request) {
       if (base.profesor_id && base.profesor_id !== sesion.id) {
         await avisar(sb, [base.profesor_id], '📅 Tu solicitud de reserva', cuerpo, '/reservas?vista=mias');
       }
+      // Espacio compartido (A143): el otro responsable se entera de que esa hora queda ocupada
+      if (aceptadas > 0) {
+        const otros = (await idsResponsablesHermanos(sb, lista, recurso)).filter(id => id !== sesion.id);
+        await avisar(sb, otros, '📅 Espacio compartido ocupado',
+          `${nombreRecurso} para ${base.solicitante_nombre}: ${resumenDias(aceptar.filter(f => !conflictos.includes(f)))}`, '/reservas?vista=ocupacion');
+      }
       return Response.json({ ok: true, aceptadas, denegadas: idsDenegar.length, conflictos: conflictos.length });
     }
 
@@ -607,7 +711,7 @@ export async function POST(request) {
       const fecha = esFecha(d.fecha) ? d.fecha : fila.fecha;
       const hora = HORAS.includes(Number(d.hora)) ? Number(d.hora) : fila.hora;
       if (fecha !== fila.fecha || hora !== fila.hora) {
-        const problema = await comprobarHuecos(sb, recurso, [fecha], [hora], fila.aula_libre, [fila.id]);
+        const problema = await comprobarHuecos(sb, recurso, [fecha], [hora], fila.aula_libre, [fila.id], { lista, unidades: fila.unidades });
         if (problema) return Response.json({ error: problema }, { status: 409 });
         Object.assign(cambios, { fecha, hora });
       }
@@ -646,10 +750,16 @@ export async function POST(request) {
         estado: 'anulada', motivo, resuelta_por: sesion.id, resuelta_en: ahora,
       }).in('id', vivas.map(f => f.id));
       if (error) throw new Error(error.message);
-      const ids = [base.profesor_id, ...(await idsResponsables(sb, recurso)), ...(await idsDirectivos(sb))]
-        .filter(id => id && id !== sesion.id);
+      // Al profesor, aviso de cancelación propio; al resto, informativo
+      if (base.profesor_id && base.profesor_id !== sesion.id) {
+        const estaba = vivas.some(f => f.estado === 'aceptada') ? 'Cancelada' : 'Denegada';
+        await avisar(sb, [base.profesor_id], `📅 Reserva ${estaba.toLowerCase()} por el responsable`,
+          `${estaba}: ${nombreRecurso}, ${resumenDias(vivas)}. Motivo: ${motivo}`, '/reservas?vista=mias');
+      }
+      const ids = [...(await idsResponsables(sb, recurso)), ...(await idsDirectivos(sb))]
+        .filter(id => id && id !== sesion.id && id !== base.profesor_id);
       await avisar(sb, ids, '📅 Reserva anulada',
-        `${nombreRecurso} de ${base.solicitante_nombre}: ${resumenDias(vivas)}. ${motivo}`, '/reservas?vista=mias');
+        `${nombreRecurso} de ${base.solicitante_nombre}: ${resumenDias(vivas)}. ${motivo}`, '/reservas?vista=gestion');
       return Response.json({ ok: true, anuladas: vivas.length });
     }
 
