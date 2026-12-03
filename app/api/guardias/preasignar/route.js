@@ -20,7 +20,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { verificarSesion, COOKIE } from '@/lib/sesion';
 import {
-  HORAS_GUARDIA, diaSemanaEs, construirCuadrante, prepararHuecos,
+  HORAS_GUARDIA, diaSemanaEs, construirCuadrante, prepararHuecos, quitarDesdobles,
   asignacionesDeHora, normHora, ocupadosEnClase, nombreDe,
   indiceProfesores, clavesAmbiguas, franja, ahoraEnCentro, fichajesDeRecreo,
   pesoFranja, claveFranja, FRANJAS, actividadOcupaHora,
@@ -496,9 +496,11 @@ export async function POST(request) {
 
       // Las horas salen de lo que marcó el profesor; si dejó las tareas
       // por módulo (ausencia larga) o no dejó nada (baja), del horario.
-      const huecosBrutos = prepararHuecos(delDia, listaProfes, {
+      // Desdobles: si el otro profesor del grupo está en el aula, no hay
+      // guardia (petición del 03/12/2026).
+      const huecosBrutos = quitarDesdobles(prepararHuecos(delDia, listaProfes, {
         horarios, dia: diaSemana, equivalencias: equivalencias || [],
-      });
+      }), { horarios, profesores: listaProfes, dia: diaSemana, equivalencias: equivalencias || [] });
 
       /**
        * GRUPOS QUE HOY NO ESTÁN EN EL CENTRO

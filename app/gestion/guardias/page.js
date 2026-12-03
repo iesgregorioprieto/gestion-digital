@@ -11,7 +11,7 @@ import { consulta } from '@/lib/consulta';
 import { departamentoASector } from '@/lib/sectores';
 import { getCursoActual } from '@/lib/curso';
 import RepartoGuardias from '@/components/RepartoGuardias';
-import { esHoraSinAlumnos, actividadOcupaHora } from '@/lib/asignacionGuardias';
+import { esHoraSinAlumnos, actividadOcupaHora, companeroDeDesdoble, indiceProfesores } from '@/lib/asignacionGuardias';
 import { esGrupoCiclo, normGrupo } from '@/lib/grupos';
 import { esSectorFP } from '@/lib/sectores';
 
@@ -130,7 +130,7 @@ export default function GestionGuardias() {
   const [fecha, setFecha] = useState(hoyLocal());
   const [, setCursoRotulo] = useState('');
   const [horaActiva, setHoraActiva] = useState('1');
-  const [, setHC] = useState([]);
+  const [horarioCentro, setHC] = useState([]);
   const [, setSectores] = useState([]);
   const [horarioGuardias, setHG] = useState({});
   const [profesoresList, setProfsList] = useState([]);
@@ -414,6 +414,13 @@ export default function GestionGuardias() {
       .filter(ap => horaCoincide(ap.hora, hid) && ap.profesor_ausente_id)
       .map(ap => String(ap.profesor_ausente_id)));
     const rojos = [], grises = [], ids = new Set();
+    // Desdobles: quién no está a esta hora, para saber si el otro
+    // profesor del grupo está en el aula (mismo criterio que el motor).
+    const fueraAhora = new Set(ausenciasDia
+      .filter(a => (a.horas || []).some(hh => horaCoincide(hh.hora, hid)))
+      .map(a => a.profesorId));
+    const indiceDesdoble = indiceProfesores(profesoresList || []);
+    const diaDesdoble = diaSemanaEs(fecha);
     ausenciasDia.forEach(a => {
       const deHora = (a.horas || []).filter(hh => horaCoincide(hh.hora, hid));
       if (deHora.length === 0 || anuladaA(a.profesorId, hid)) return;
@@ -437,7 +444,12 @@ export default function GestionGuardias() {
         }
         const ciclo = esGrupoCiclo(hh.grupo);
         const seVan = hid === '6' && (ciclo === null ? esSectorFP(a.sector) : ciclo);
-        if (seVan) grises.push({ a, hh, motivo: '6ª de Grado Medio o Superior: los alumnos se van a casa y no se cubre.' });
+        if (seVan) { grises.push({ a, hh, motivo: '6ª de Grado Medio o Superior: los alumnos se van a casa y no se cubre.' }); return; }
+        const otro = companeroDeDesdoble({
+          profesorId: a.profesorId, ficha: fichaPorId(a.profesorId), hora: hid, fila: hh,
+          dia: diaDesdoble, horarios: horarioCentro, indice: indiceDesdoble, ausentesIds: fueraAhora,
+        });
+        if (otro?.presente) grises.push({ a, hh, motivo: `Desdoble: ${otro.nombre} está en el aula con el grupo; no hay que cubrirlo.` });
         else rojos.push({ a, hh });
       });
     });
