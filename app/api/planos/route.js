@@ -13,13 +13,13 @@ import F1 from '@/lib/planos/F1';
 /**
  * PLANOS DEL CENTRO — solo equipo directivo
  *
- * GET ?svg=<plano>  → el dibujo del plano (image/svg+xml)
- * GET               → todos los puntos marcados
+ * GET ?svg=<plano>  → el dibujo del plano (image/svg+xml) · todo el profesorado
+ * GET               → todos los puntos marcados · solo equipo directivo
  * POST { accion }   → crear · editar · mover · borrar
  *
  * Dónde se corta la luz o el agua del centro no es información para
- * cualquiera: tanto el dibujo como los puntos exigen sesión de dirección,
- * secretaría o jefatura.
+ * cualquiera: los puntos y todo lo que se escribe exigen sesión de
+ * dirección, secretaría o jefatura. El dibujo solo, cualquier profesor.
  */
 
 export const dynamic = 'force-dynamic';
@@ -67,12 +67,14 @@ function fotosValidas(lista) {
 }
 
 export async function GET(request) {
-  const { error } = await directivo(request);
-  if (error) return error;
-
   const url = new URL(request.url);
   const svg = url.searchParams.get('svg');
+
+  // El DIBUJO de la planta lo ve todo el profesorado (para encontrar el
+  // aula de una guardia, decisión de Luis Javier del 03/12/2026). Los
+  // PUNTOS marcados (cuadros, llaves…) siguen siendo solo de dirección.
   if (svg) {
+    if (!(await sesionDe(request))) return Response.json({ error: 'sin_sesion' }, { status: 401 });
     const dibujo = DIBUJOS[svg];
     if (!dibujo) return Response.json({ error: 'Plano no encontrado' }, { status: 404 });
     return new Response(dibujo, {
@@ -83,6 +85,9 @@ export async function GET(request) {
       },
     });
   }
+
+  const { error } = await directivo(request);
+  if (error) return error;
 
   const { data, error: e } = await supa()
     .from('plano_puntos')

@@ -3,6 +3,8 @@ import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { consulta } from '@/lib/consulta';
 import { EDIFICIOS, PLANTAS, describirAula, normalizaAula, aulaDeGrupo } from '@/lib/edificios';
+import { dondeEstaAula } from '@/lib/planosAulas';
+import PlanoAula from '@/components/PlanoAula';
 
 /**
  * ¿DÓNDE ESTÁ EL AULA?
@@ -61,6 +63,8 @@ function AulasContenido() {
   const [aulas, setAulas] = useState(null);           // aulas con clase, se cargan al tocar un edificio
 
   const info = describirAula(texto);
+  // Si el aula está localizada en los planos, se enseña el plano real.
+  const enPlano = info ? dondeEstaAula(info.codigo) : null;
   const marcado = info ? info.letra : edificio;
 
   // Las aulas del horario solo hacen falta si alguien toca un edificio
@@ -140,6 +144,17 @@ function AulasContenido() {
           </div>
         </div>
 
+        {enPlano && (
+          <div style={{ backgroundColor:'white', border:'1px solid #e2e8f0', borderRadius:12, padding:10 }}>
+            <PlanoAula plano={enPlano.plano} x={enPlano.x} y={enPlano.y} codigo={info.codigo} />
+          </div>
+        )}
+
+        {enPlano && (
+          <div style={{ fontSize:12.5, fontWeight:800, color:'#64748b', textTransform:'uppercase', letterSpacing:0.5, marginBottom:-6 }}>
+            Situación del edificio en el recinto
+          </div>
+        )}
         <div style={{ backgroundColor:'white', border:'1px solid #e2e8f0', borderRadius:12, padding:8 }}>
           <Croquis marcado={marcado} onElegir={elegirEdificio} />
         </div>
