@@ -240,7 +240,10 @@ export async function POST(request) {
       if (!motivo) return Response.json({ error: 'Falta el motivo del desplazamiento' }, { status: 400 });
       if (!nif) return Response.json({ error: 'Falta el NIF' }, { status: 400 });
       if (!nifValido(nif)) return Response.json({ error: 'El NIF no parece correcto (8 cifras y letra, o NIE)' }, { status: 400 });
-      if (!AMBITOS[d.ambito]) return Response.json({ error: 'Elige si es actividad extraescolar o FCT' }, { status: 400 });
+      // Las actividades extraescolares/complementarias ya no llevan comisión
+      // (José María, dic. 2026): basta la actividad autorizada con acompañantes
+      if (d.ambito === 'actividad') return Response.json({ error: 'Las actividades extraescolares y complementarias no necesitan comisión de servicio: basta con que dirección autorice la actividad con sus acompañantes.' }, { status: 400 });
+      if (!AMBITOS[d.ambito]) return Response.json({ error: 'Elige el ámbito de la comisión' }, { status: 400 });
       if (!d.fecha_inicio) return Response.json({ error: 'Falta la fecha de inicio' }, { status: 400 });
       const fechaFin = d.fecha_fin || d.fecha_inicio;
       if (fechaFin < d.fecha_inicio) return Response.json({ error: 'La fecha de fin es anterior a la de inicio' }, { status: 400 });

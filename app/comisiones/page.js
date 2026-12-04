@@ -39,6 +39,14 @@ const AMBITOS = [
   { valor: 'fct',       label: '🏭 FCT / visita a empresa' },
 ];
 
+/*
+ * Las actividades extraescolares/complementarias ya NO necesitan comisión
+ * de servicio (indicación de José María, dic. 2026): basta con que dirección
+ * autorice la actividad con sus acompañantes. Las solicitudes nuevas son solo
+ * de FCT; 'actividad' se conserva arriba para mostrar las antiguas.
+ */
+const AMBITO_NUEVA = 'fct';
+
 const TRANSPORTES = ['Vehículo particular', 'Autobús contratado', 'Transporte público', 'Vehículo de otro compañero'];
 
 function fmtFecha(f) {
@@ -59,7 +67,7 @@ function fmtEuros(n) {
 }
 
 const FORM_VACIO = {
-  ambito: 'actividad', motivo: '', destino: '', nif: '', puesto: '',
+  ambito: AMBITO_NUEVA, motivo: '', destino: '', nif: '', puesto: '',
   fecha_inicio: '', hora_inicio: '', fecha_fin: '', hora_fin: '',
   transporte: '', importe_estimado: '', observaciones: '',
 };
@@ -259,7 +267,8 @@ export default function Comisiones() {
         {vista === 'mias' && (
           <div>
             <div style={nota('#ecfeff', '#67e8f9', '#155e75')}>
-              Pide aquí la comisión de servicio para salir del centro en una actividad extraescolar o en el seguimiento de la FCT.
+              Pide aquí la comisión de servicio para el seguimiento de la FCT o visitas a empresas.
+              {' '}<strong>Las actividades extraescolares y complementarias no la necesitan</strong>: basta con que dirección autorice la actividad con sus acompañantes.
               {' '}La autoriza el director{deFP ? ', después de aprobarla tu jefe de departamento' : ''}.
               {' '}<strong>Cuando esté autorizada</strong>, registra la ausencia y descarga el impreso para Secretaría.
             </div>
@@ -318,12 +327,13 @@ export default function Comisiones() {
             </Bloque>
 
             <Bloque titulo="Datos del desplazamiento">
-              <Campo label="Ámbito *">
+              <Campo label="Ámbito">
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  {AMBITOS.map(a => (
-                    <Chip key={a.valor} activo={form.ambito === a.valor} onClick={() => set('ambito', a.valor)}>{a.label}</Chip>
+                  {AMBITOS.filter(a => a.valor === AMBITO_NUEVA).map(a => (
+                    <Chip key={a.valor} activo onClick={() => set('ambito', a.valor)}>{a.label}</Chip>
                   ))}
                 </div>
+                <Pista>Para una actividad extraescolar o complementaria no hace falta comisión: con la actividad autorizada es suficiente.</Pista>
               </Campo>
 
               <Campo label="Motivo *">

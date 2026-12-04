@@ -214,7 +214,7 @@ export default function PanelProfesor() {
       id: 'comisiones',
       emoji: '🚐',
       titulo: 'Comisiones de servicio',
-      descripcion: 'Pide la comisión para salidas extraescolares y seguimiento de la FCT',
+      descripcion: 'Pide la comisión para el seguimiento de la FCT y visitas a empresas',
       href: '/comisiones',
       disponible: true,
       // En prueba: de momento solo la ve el equipo directivo. Para abrirla
