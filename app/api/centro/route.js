@@ -175,58 +175,39 @@ export async function POST(request) {
         return Response.json({ error: 'Solo el director puede autorizar o rechazar una actividad' }, { status: 403 });
       }
 
-      // El profesorado edita su propia actividad hasta el día en que se
-      // realiza, esté pendiente o ya autorizada (decisión de Luis Javier,
-      // 13 nov. 2026). Si está autorizada, no vuelve a autorización: se
-      // guardan los cambios, se rehacen sus ausencias y guardias y se
-      // avisa a dirección. Una rechazada ya no se edita. Nunca puede tocar
-      // el estado ni el autor.
+      // El profesorado edita su propia actividad solo mientras está
+      // pendiente de autorizar. Una vez autorizada (o rechazada), los
+      // cambios los hace el equipo directivo desde Gestión (decisión de
+      // Luis Javier, 8 dic. 2026; sustituye a la del 13 nov., que dejaba
+      // editarla autorizada hasta el día). Nunca toca el estado ni el autor.
       if (tabla === 'actividades' && !esDirectivo(sesion)) {
         const { data: filas } = await supa().from('actividades')
-          .select('profesor_id, estado, fecha_inicio, titulo').eq('id', id);
+          .select('profesor_id, estado').eq('id', id);
         const act = (filas || [])[0];
         if (!act || act.profesor_id !== sesion.id) {
           return Response.json({ error: 'Solo puedes editar las actividades que has propuesto tú' }, { status: 403 });
         }
-        if (act.estado === 'rechazada') {
-          return Response.json({ error: 'La actividad está rechazada: no se puede editar' }, { status: 409 });
+        if (act.estado && act.estado !== 'pendiente') {
+          return Response.json({ error: 'La actividad ya está resuelta: los cambios se piden a jefatura' }, { status: 409 });
         }
-        if (act.fecha_inicio && act.fecha_inicio < hoyLocal()) {
-          return Response.json({ error: 'La actividad ya se ha realizado: pide el cambio a jefatura' }, { status: 409 });
-        }
-        const PERMITIDOS = ['titulo', 'en_pga', 'fecha_inicio', 'fecha_fin', 'hora_salida', 'hora_regreso',
+        const PERMITIDOS = ['titulo', 'en_pga', 'fecha_inicio', 'fecha_fin', 'horas', 'hora_salida', 'hora_regreso',
           'lugar', 'transporte', 'financiacion', 'coste_alumno', 'relacion_curricular', 'descripcion',
           'grupos', 'acompanantes', 'alumnos_asistentes', 'necesita_guardia', 'profesor_guardia'];
         const limpios = Object.fromEntries(Object.entries(datos).filter(([k]) => PERMITIDOS.includes(k)));
         const { data: hechas, error } = await supa().from('actividades').update(limpios)
           .eq('id', id).eq('profesor_id', sesion.id)
-          .or('estado.is.null,estado.in.(pendiente,aprobada)').select('id, estado');
+          .or('estado.is.null,estado.eq.pendiente').select('id');
         if (error) return Response.json({ error: error.message }, { status: 500 });
         if (!hechas?.length) {
-          return Response.json({ error: 'La actividad acaba de rechazarse: no se puede editar' }, { status: 409 });
-        }
-
-        // Autorizada: sus ausencias y guardias siguen a la actividad, y
-        // dirección se entera del cambio. Si está pendiente no se avisa a
-        // nadie (decisión de oct. 2026).
-        if (hechas[0].estado === 'aprobada') {
-          const r = await sincronizarAusenciasActividad(supa(), request, id);
-          try {
-            const { data: dirs } = await supa().from('profesores').select('id').eq('rol_gestion', 'director');
-            const ids = (dirs || []).map(d => d.id).filter(x => x !== sesion.id);
-            if (ids.length) {
-              await enviarPushA(supa(), ids, {
-                titulo: '✏️ Actividad autorizada modificada',
-                cuerpo: `${sesion.nombre || 'Un profesor/a'} ha cambiado «${limpios.titulo || act.titulo || 'una actividad'}». Las guardias se han ajustado.`,
-                url: '/gestion/actividades',
-              });
-            }
-          } catch (err) {
-            console.error('push actividad modificada:', err?.message);
-          }
-          return Response.json({ ok: true, ausencias: r });
+          return Response.json({ error: 'La actividad acaba de resolverse: los cambios se piden a jefatura' }, { status: 409 });
         }
         return Response.json({ ok: true });
+      }
+
+      // Gestión puede cambiarlo todo (alumnado, horas, responsable,
+      // acompañantes…), también con la actividad ya autorizada.
+      if (tabla === 'actividades' && 'profesor_id' in datos && !datos.profesor_id) {
+        return Response.json({ error: 'La actividad necesita un responsable' }, { status: 400 });
       }
 
       const { error } = await supa().from(tabla).update(datos).eq('id', id);

@@ -96,8 +96,8 @@ export default function Actividades() {
 
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
 
-  // Al elegir grupos se traen sus alumnos. Por defecto van todos,
-  // que es lo habitual; el profesor va quitando a quien no vaya.
+  // Al elegir grupos se traen sus alumnos. Por defecto van todos los
+  // autorizados, que es lo habitual; el profesor va quitando a quien no vaya.
   useEffect(() => {
     const pendientes = form.grupos.filter(g => !alumnosPorGrupo[g]);
     if (pendientes.length === 0) return;
@@ -111,7 +111,8 @@ export default function Actividades() {
           const d = await r.json();
           const lista = d.alumnos || [];
           nuevos[g] = lista;
-          nuevosAsist[g] = lista.map(a => a.id);
+          // Quien no tiene autorización para actividades sale sin marcar
+          nuevosAsist[g] = lista.filter(a => a.auth_actividades !== false).map(a => a.id);
         } catch (e) {
           nuevos[g] = []; nuevosAsist[g] = [];
         }
@@ -226,9 +227,6 @@ export default function Actividades() {
     if (form.grupos.length === 0)       return aviso('Selecciona al menos un grupo.', 'error');
     if (form.acompanantes.length === 0) return aviso('Indica quién acompaña.', 'error');
     if (totalVan() === 0) return aviso('No has marcado ningún alumno que asista.', 'error');
-    if (hayAlumnosQueSeQuedan() && !form.profesor_guardia) {
-      return aviso('Asigna quién atiende al alumnado que se queda en el centro.', 'error');
-    }
 
     setEnviando(true);
     try {
@@ -255,7 +253,7 @@ export default function Actividades() {
           form.grupos.map(g => [g, todosDelGrupo(g) ? 'todos' : (asistentes[g] || [])])
         ),
         necesita_guardia: hayAlumnosQueSeQuedan(),
-        profesor_guardia: form.profesor_guardia || null,
+        profesor_guardia: null,
         lugar: form.lugar.trim() || null,
         transporte: form.transporte.trim() || null,
         coste_alumno: form.coste_alumno ? parseFloat(form.coste_alumno) : null,
@@ -646,7 +644,9 @@ export default function Actividades() {
                           <div style={{ maxHeight: 170, overflowY: 'auto', backgroundColor: 'white' }}>
                             {lista.map(a => {
                               const marcado = van.includes(a.id);
-                              const sinAuth = a.auth_salidas === false || a.auth_actividades === false;
+                              // Solo cuenta la autorización de actividades fuera del centro;
+                              // auth_salidas es salir en el recreo y marcaba a casi todos.
+                              const sinAuth = a.auth_actividades === false;
                               return (
                                 <label key={a.id} style={{
                                   display: 'flex', alignItems: 'center', gap: 9, padding: '7px 12px',
@@ -676,25 +676,12 @@ export default function Actividades() {
                 </Campo>
               )}
 
-              {/* PROFESOR DE GUARDIA PARA QUIEN SE QUEDA */}
+              {/* ALUMNADO QUE SE QUEDA: sigue su horario normal (criterio de Delia) */}
               {hayAlumnosQueSeQuedan() && (
-                <Campo label="Profesor/a que atiende a quien se queda *">
-                  <div style={{ marginBottom: 9, padding: '11px 13px', borderRadius: 9, backgroundColor: '#fffbeb', border: '1.5px solid #fcd34d', fontSize: 12.5, color: '#78350f', lineHeight: 1.55 }}>
-                    No va el grupo completo, así que queda alumnado en el centro.
-                    Hay que asignar a alguien que lo atienda durante la actividad.
-                  </div>
-                  <select value={form.profesor_guardia} style={input}
-                    onChange={e => set('profesor_guardia', e.target.value)}>
-                    <option value="">-- Elige quién se queda con ellos --</option>
-                    {profesores
-                      .filter(p => !form.acompanantes.includes(p.id))
-                      .map(p => (
-                        <option key={p.id} value={`${p.apellidos || ''}, ${p.nombre || ''}`.trim()}>
-                          {p.apellidos || ''}, {p.nombre || ''}
-                        </option>
-                      ))}
-                  </select>
-                </Campo>
+                <div style={{ marginBottom: 14, padding: '11px 13px', borderRadius: 9, backgroundColor: '#fffbeb', border: '1.5px solid #fcd34d', fontSize: 12.5, color: '#78350f', lineHeight: 1.55 }}>
+                  No va el grupo completo. Quien se queda sigue con su horario normal;
+                  si el profesor que le toca se va a la actividad, esa hora la cubre la guardia. No hay que asignar a nadie.
+                </div>
               )}
 
               <Campo label="Profesores acompañantes *">
@@ -763,11 +750,7 @@ export default function Actividades() {
           onCerrar={() => setEditando(null)}
           onGuardada={(_act, cambiaronHoras) => {
             setEditando(null);
-            aviso(_act.estado === 'aprobada'
-              ? (cambiaronHoras
-                ? 'Actividad corregida. Tus ausencias y las de los acompañantes se han ajustado solas, y dirección ha recibido el aviso.'
-                : 'Actividad corregida. Dirección ha recibido el aviso.')
-              : 'Actividad corregida.', 'ok');
+            aviso('Actividad corregida. Sigue pendiente de que la autorice el director.', 'ok');
             cargar(profId);
           }}
         />
@@ -875,7 +858,7 @@ function Tarjeta({ a, profesores = [], profId = '', onEditar }) {
             <span style={{ fontSize: 11.5, color: VERDE, fontWeight: 700 }}>
               {abierta ? '▲ Ocultar' : '▼ Ver grupos y alumnado'}
             </span>
-            {onEditar && a.profesor_id === profId && a.estado !== 'rechazada' && a.fecha_inicio >= hoyLocal() && (
+            {onEditar && a.profesor_id === profId && (a.estado || 'pendiente') === 'pendiente' && (
               <button type="button" onClick={e => { e.stopPropagation(); onEditar(a); }} style={{
                 padding: '3px 11px', borderRadius: 20, fontSize: 11.5, fontWeight: 700, cursor: 'pointer',
                 border: '1.5px solid #1e3a5f', backgroundColor: 'white', color: '#1e3a5f',
@@ -903,7 +886,7 @@ function Tarjeta({ a, profesores = [], profId = '', onEditar }) {
           <div style={{ fontSize: 13, color: '#444', lineHeight: 1.6, marginBottom: 10 }}>
             <strong>👩‍🏫 Responsable:</strong> {a.profesor_nombre || '—'}
             {acompanantes.length > 0 && (<><br /><strong>Acompañan:</strong> {acompanantes.join(', ')}</>)}
-            {a.necesita_guardia && (<><br /><strong>Se queda con el alumnado que no va:</strong> {a.profesor_guardia || 'sin asignar'}</>)}
+            {a.necesita_guardia && (<><br /><strong>Quien no va:</strong> sigue su horario normal (si su profesor va a la actividad, lo cubre la guardia)</>)}
           </div>
 
           {!porGrupo ? (

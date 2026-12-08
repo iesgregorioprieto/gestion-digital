@@ -355,7 +355,7 @@ export default function GestionActividades() {
             setActividades(prev => prev.map(x => (x.id === nueva.id ? nueva : x)));
             setEditando(null);
             aviso(cambiaronHoras && nueva.estado === 'aprobada'
-              ? '✏️ Actividad guardada. Ojo: si ya había ausencias registradas, revisa su fecha y horas en Ausencias, que no cambian solas.'
+              ? '✏️ Actividad guardada. Las ausencias y guardias de quienes van se han ajustado solas.'
               : '✏️ Actividad guardada', 'ok');
             cargarAlumnos(nueva, true);
           }}
@@ -627,8 +627,8 @@ export default function GestionActividades() {
 
                         {a.necesita_guardia && (
                           <div style={{ padding: '10px 13px', borderRadius: 9, backgroundColor: '#fffbeb', border: '1.5px solid #fcd34d', color: '#78350f', fontSize: 13, lineHeight: 1.55 }}>
-                            <strong>⚠️ No va el grupo entero.</strong> Se queda alumnado en el centro.
-                            <br />Profesor de guardia: <strong>{a.profesor_guardia || 'sin asignar'}</strong>
+                            <strong>⚠️ No va el grupo entero.</strong> Quien se queda sigue su horario normal;
+                            si el profesor que le toca va a la actividad, esa hora la cubre la guardia.
                           </div>
                         )}
                       </div>

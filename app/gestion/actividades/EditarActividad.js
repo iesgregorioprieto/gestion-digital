@@ -7,13 +7,18 @@
  * grupos, acompañantes, lugar…) sin tener que borrarla y pedir al
  * profesor que la vuelva a enviar.
  *
- * Lo usa el equipo directivo y, con `deProfesor`, el propio profesor
- * que la propuso hasta el día de la actividad, autorizada o no (/actividades).
+ * Lo usa el equipo directivo, que puede cambiarlo TODO también con la
+ * actividad ya autorizada: alumnado alumno a alumno, horas, responsable,
+ * acompañantes… (Luis Javier, 8 dic. 2026). Con `deProfesor` lo usa el
+ * propio profesor que la propuso, solo mientras está pendiente.
  * El servidor (/api/centro, acción «actualizar») comprueba ambas cosas.
  *
- * Lo que NO hace: tocar las ausencias ya registradas por esa actividad.
- * Si cambian la fecha o las horas, se avisa para que se corrija la
- * ausencia, porque es la que lee el cuadrante de guardias.
+ * Si está autorizada, al guardar el servidor rehace solas las ausencias
+ * de quienes van y, con ellas, las guardias.
+ *
+ * Alumnado que no va: sigue su horario normal; si el profesor que le
+ * toca se va a la actividad, lo cubre la guardia (criterio de Delia).
+ * Ya no se elige «profesor que se queda con ellos».
  */
 
 import { useState, useEffect } from 'react';
@@ -48,6 +53,15 @@ function Chip({ activo, onClick, children }) {
 }
 
 const hhmm = t => (t ? String(t).slice(0, 5) : '');
+const HORAS = [
+  { id: '1', label: '1ª · 8:30' }, { id: '2', label: '2ª · 9:25' }, { id: '3', label: '3ª · 10:20' },
+  { id: '4', label: '4ª · 11:45' }, { id: '5', label: '5ª · 12:40' }, { id: '6', label: '6ª · 13:35' },
+];
+// Para una salida solo cuenta la autorización de actividades fuera del
+// centro. «auth_salidas» es salir en el recreo (16-17 años) y no pinta
+// nada aquí: por mirarla salían casi todos como «sin autorización».
+const sinAutorizacion = al => al?.auth_actividades === false;
+const nombreAlumno = al => `${al.apellidos || ''}${al.apellidos ? ', ' : ''}${al.nombre || ''}`;
 const nombreProf = p => `${p.apellidos || ''}, ${p.nombre || ''}`.trim();
 
 export default function EditarActividad({ actividad, onCerrar, onGuardada, deProfesor = false }) {
@@ -67,8 +81,12 @@ export default function EditarActividad({ actividad, onCerrar, onGuardada, dePro
     descripcion: a.descripcion || '',
     grupos: Array.isArray(a.grupos) ? a.grupos : [],
     acompanantes: Array.isArray(a.acompanantes) ? a.acompanantes : [],
-    profesor_guardia: a.profesor_guardia || '',
+    horas: Array.isArray(a.horas) ? a.horas.map(String) : [],
+    profesor_id: a.profesor_id || '',
   });
+  const [alumnosPorGrupo, setAlumnosPorGrupo] = useState({});  // grupo -> lista
+  const [asistentes, setAsistentes] = useState({});            // grupo -> [ids]
+  const [abiertos, setAbiertos] = useState({});                // grupo -> lista desplegada
   const [grupos, setGrupos] = useState([]);
   const [profesores, setProfesores] = useState([]);
   const [buscaProf, setBuscaProf] = useState('');
@@ -95,20 +113,65 @@ export default function EditarActividad({ actividad, onCerrar, onGuardada, dePro
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Alumnado de cada grupo marcado. Lo ya guardado se respeta; un grupo
+  // nuevo va entero salvo quien no tiene autorización para actividades.
+  useEffect(() => {
+    const faltan = form.grupos.filter(g => !alumnosPorGrupo[g]);
+    if (faltan.length === 0) return;
+    let cancelado = false;
+    (async () => {
+      const listas = {}, marcados = {};
+      const previos = a.alumnos_asistentes && typeof a.alumnos_asistentes === 'object' ? a.alumnos_asistentes : {};
+      for (const g of faltan) {
+        let lista = [];
+        try {
+          const r = await fetch(`/api/alumnos?grupo=${encodeURIComponent(g)}`);
+          lista = (await r.json()).alumnos || [];
+        } catch (e) { lista = []; }
+        listas[g] = lista;
+        const prev = previos[g];
+        marcados[g] = prev === 'todos' ? lista.map(x => x.id)
+          : Array.isArray(prev) ? prev
+          : lista.filter(x => !sinAutorizacion(x)).map(x => x.id);
+      }
+      if (cancelado) return;
+      setAlumnosPorGrupo(p => ({ ...p, ...listas }));
+      setAsistentes(p => ({ ...marcados, ...p }));
+    })();
+    return () => { cancelado = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form.grupos]);
+
+  const vaEntero = g => {
+    const lista = alumnosPorGrupo[g] || [];
+    return lista.length > 0 && lista.every(x => (asistentes[g] || []).includes(x.id));
+  };
+  const alternarAlumno = (g, id) => setAsistentes(p => {
+    const act = p[g] || [];
+    return { ...p, [g]: act.includes(id) ? act.filter(x => x !== id) : [...act, id] };
+  });
+
   async function guardar() {
     setError('');
     if (!form.titulo.trim())  return setError('Falta el título.');
     if (!form.fecha_inicio)   return setError('Falta la fecha.');
     if (form.fecha_fin && form.fecha_fin < form.fecha_inicio) return setError('La fecha de vuelta es anterior a la de salida.');
     if (form.grupos.length === 0) return setError('Selecciona al menos un grupo.');
+    if (!deProfesor && !form.profesor_id) return setError('Falta el profesor/a responsable.');
 
-    // El alumnado que asiste va por grupo. Un grupo quitado desaparece;
-    // uno añadido va entero (en jefatura no se elige alumno a alumno).
+    // Alumnado que asiste, grupo por grupo. Si el grupo no tiene alumnos
+    // cargados se conserva lo que hubiera (o va entero si es nuevo).
     const previos = a.alumnos_asistentes && typeof a.alumnos_asistentes === 'object' ? a.alumnos_asistentes : {};
-    const alumnos_asistentes = Object.fromEntries(
-      form.grupos.map(g => [g, previos[g] !== undefined ? previos[g] : 'todos'])
-    );
+    const alumnos_asistentes = Object.fromEntries(form.grupos.map(g => {
+      const lista = alumnosPorGrupo[g] || [];
+      if (lista.length === 0) return [g, previos[g] !== undefined ? previos[g] : 'todos'];
+      return [g, vaEntero(g) ? 'todos' : (asistentes[g] || [])];
+    }));
+    if (Object.values(alumnos_asistentes).every(v => Array.isArray(v) && v.length === 0)) {
+      return setError('No hay ningún alumno marcado que asista.');
+    }
     const quedaAlumnado = Object.values(alumnos_asistentes).some(v => v !== 'todos');
+    const responsable = profesores.find(p => p.id === form.profesor_id);
 
     const datos = {
       titulo: form.titulo.trim(),
@@ -125,9 +188,14 @@ export default function EditarActividad({ actividad, onCerrar, onGuardada, dePro
       descripcion: form.descripcion.trim(),
       grupos: form.grupos,
       acompanantes: form.acompanantes,
+      horas: form.horas,
       alumnos_asistentes,
       necesita_guardia: quedaAlumnado,
-      profesor_guardia: quedaAlumnado ? (form.profesor_guardia || null) : null,
+      profesor_guardia: null,
+      ...(!deProfesor && form.profesor_id !== a.profesor_id && responsable ? {
+        profesor_id: responsable.id,
+        profesor_nombre: `${responsable.nombre || ''} ${responsable.apellidos || ''}`.trim(),
+      } : {}),
     };
 
     setGuardando(true);
@@ -147,6 +215,8 @@ export default function EditarActividad({ actividad, onCerrar, onGuardada, dePro
       datos.fecha_fin !== (a.fecha_fin || a.fecha_inicio) ||
       hhmm(datos.hora_salida) !== hhmm(a.hora_salida) ||
       hhmm(datos.hora_regreso) !== hhmm(a.hora_regreso) ||
+      JSON.stringify([...datos.horas].sort()) !== JSON.stringify([...(a.horas || []).map(String)].sort()) ||
+      (datos.profesor_id && datos.profesor_id !== a.profesor_id) ||
       JSON.stringify([...datos.acompanantes].sort()) !== JSON.stringify([...(a.acompanantes || [])].sort());
 
     onGuardada({ ...a, ...datos }, cambiaronHoras);
@@ -159,7 +229,7 @@ export default function EditarActividad({ actividad, onCerrar, onGuardada, dePro
     const p = profesores.find(x => x.id === id);
     return p ? nombreProf(p) : '…';
   };
-  const quedaAlumnado = form.grupos.some(g => a.alumnos_asistentes?.[g] !== undefined && a.alumnos_asistentes[g] !== 'todos');
+  const quedaAlumnado = form.grupos.some(g => (alumnosPorGrupo[g] || []).length > 0 && !vaEntero(g));
 
   return (
     <div onClick={onCerrar} style={{
@@ -176,15 +246,25 @@ export default function EditarActividad({ actividad, onCerrar, onGuardada, dePro
         </div>
         <div style={{ fontSize: 12.5, color: '#666', marginBottom: 14 }}>
           {deProfesor
-            ? (a.estado === 'aprobada'
-              ? 'Ya está autorizada: puedes corregirla hasta el día de la actividad. Las ausencias y guardias de quienes van se ajustan solas y se avisa a dirección.'
-              : 'Puedes corregirla hasta el día de la actividad. Sigue pendiente de que la autorice el director.')
-            : <>Propuesta por <strong>{a.profesor_nombre || '—'}</strong></>}
+            ? 'Puedes corregirla mientras siga pendiente. Una vez autorizada, los cambios se piden a jefatura.'
+            : <>Propuesta por <strong>{a.profesor_nombre || '—'}</strong>
+              {a.estado === 'aprobada' && ' · Ya autorizada: al guardar se ajustan solas las ausencias y guardias de quienes van.'}</>}
         </div>
 
         <Campo label="Título *">
           <input value={form.titulo} onChange={e => set('titulo', e.target.value)} style={input} />
         </Campo>
+
+        {!deProfesor && (
+          <Campo label="Profesor/a responsable *">
+            <select value={form.profesor_id} onChange={e => set('profesor_id', e.target.value)} style={input}>
+              {form.profesor_id && !profesores.some(p => p.id === form.profesor_id) && (
+                <option value={form.profesor_id}>{a.profesor_nombre || '…'}</option>
+              )}
+              {profesores.map(p => <option key={p.id} value={p.id}>{nombreProf(p)}</option>)}
+            </select>
+          </Campo>
+        )}
 
         <Campo label="¿Figura en la PGA?">
           <div style={{ display: 'flex', gap: 8 }}>
@@ -207,6 +287,15 @@ export default function EditarActividad({ actividad, onCerrar, onGuardada, dePro
             <input type="time" value={form.hora_regreso} onChange={e => set('hora_regreso', e.target.value)} style={input} />
           </Campo>
         </div>
+
+        <Campo label="Horas que ocupa">
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {HORAS.map(h => <Chip key={h.id} activo={form.horas.includes(h.id)} onClick={() => alternar('horas', h.id)}>{h.label}</Chip>)}
+          </div>
+          <div style={{ fontSize: 11.5, color: '#777', marginTop: 5 }}>
+            Si marcas horas, mandan ellas; si no, cuentan la salida y el regreso. De esto dependen las guardias.
+          </div>
+        </Campo>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 10 }}>
           <Campo label="Lugar">
@@ -236,12 +325,58 @@ export default function EditarActividad({ actividad, onCerrar, onGuardada, dePro
               <Chip key={g} activo={form.grupos.includes(g)} onClick={() => alternar('grupos', g)}>{g}</Chip>
             ))}
           </div>
-          <div style={{ fontSize: 11.5, color: '#777', marginTop: 5 }}>
-            {deProfesor
-              ? 'Un grupo que añadas aquí va entero. Los que ya estaban conservan el alumnado que elegiste.'
-              : 'Un grupo que añadas aquí va entero. Los que ya estaban conservan el alumnado que eligió el profesor.'}
-          </div>
         </Campo>
+
+        {form.grupos.length > 0 && (
+          <Campo label="Alumnado que asiste">
+            {form.grupos.map(g => {
+              const lista = alumnosPorGrupo[g];
+              const van = asistentes[g] || [];
+              const entero = vaEntero(g);
+              return (
+                <div key={g} style={{ marginBottom: 8, border: `1.5px solid ${entero ? '#bbf7d0' : '#fde68a'}`, borderRadius: 9, overflow: 'hidden' }}>
+                  <div style={{ padding: '7px 11px', backgroundColor: entero ? '#f0fdf4' : '#fffbeb', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: 13 }}>{g}</strong>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: entero ? '#166534' : '#92400e' }}>
+                      {!lista ? 'Cargando…' : lista.length === 0 ? 'sin alumnos cargados' : entero ? `✅ va entero (${lista.length})` : `⚠️ van ${van.length} de ${lista.length}`}
+                    </span>
+                    {lista?.length > 0 && (
+                      <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+                        <button type="button" onClick={() => setAsistentes(p => ({ ...p, [g]: entero ? [] : lista.map(x => x.id) }))}
+                          style={{ padding: '3px 9px', borderRadius: 20, border: '1.5px solid #cbd5e1', background: 'white', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}>
+                          {entero ? 'Quitar todos' : 'Marcar todos'}
+                        </button>
+                        <button type="button" onClick={() => setAbiertos(p => ({ ...p, [g]: !p[g] }))}
+                          style={{ padding: '3px 9px', borderRadius: 20, border: '1.5px solid #cbd5e1', background: 'white', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}>
+                          {abiertos[g] ? '▲ Ocultar' : '▼ Elegir alumnos'}
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                  {abiertos[g] && lista?.length > 0 && (
+                    <div style={{ maxHeight: 200, overflowY: 'auto' }}>
+                      {lista.map(al => {
+                        const marcado = van.includes(al.id);
+                        const sinAuth = sinAutorizacion(al);
+                        return (
+                          <label key={al.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 11px', borderTop: '1px solid #f1f5f9', fontSize: 13, cursor: 'pointer', backgroundColor: marcado && sinAuth ? '#fef2f2' : 'white' }}>
+                            <input type="checkbox" checked={marcado} onChange={() => alternarAlumno(g, al.id)} />
+                            <span style={{ color: marcado ? '#111' : '#94a3b8' }}>{nombreAlumno(al)}</span>
+                            {sinAuth && (
+                              <span style={{ marginLeft: 'auto', fontSize: 10.5, fontWeight: 800, color: ROJO, backgroundColor: '#fee2e2', padding: '2px 8px', borderRadius: 20 }}>
+                                SIN AUTORIZACIÓN
+                              </span>
+                            )}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </Campo>
+        )}
 
         <Campo label="Profesorado acompañante">
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 7 }}>
@@ -265,17 +400,9 @@ export default function EditarActividad({ actividad, onCerrar, onGuardada, dePro
         </Campo>
 
         {quedaAlumnado && (
-          <Campo label="Profesor/a que se queda con el alumnado que no va">
-            <select value={form.profesor_guardia} onChange={e => set('profesor_guardia', e.target.value)} style={input}>
-              <option value="">— Sin asignar —</option>
-              {form.profesor_guardia && !profesores.some(p => nombreProf(p) === form.profesor_guardia) && (
-                <option value={form.profesor_guardia}>{form.profesor_guardia}</option>
-              )}
-              {profesores.filter(p => !form.acompanantes.includes(p.id)).map(p => (
-                <option key={p.id} value={nombreProf(p)}>{nombreProf(p)}</option>
-              ))}
-            </select>
-          </Campo>
+          <div style={{ marginBottom: 12, padding: '9px 12px', borderRadius: 8, backgroundColor: '#fffbeb', border: '1.5px solid #fcd34d', color: '#78350f', fontSize: 12.5, lineHeight: 1.5 }}>
+            No va el grupo entero: quien se queda sigue su horario normal. Si el profesor que le toca va a la actividad, esa hora la cubre la guardia.
+          </div>
         )}
 
         <Campo label="Relación con el currículo">
