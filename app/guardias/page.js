@@ -2,7 +2,7 @@
 export const dynamic = 'force-dynamic';
 
 import { useState, useEffect } from 'react';
-import { fichajeAbierto, fichajeCerrado, MARGEN_FICHAJE_MIN, MARGEN_CREADA_TARDE_MIN } from '@/lib/asignacionGuardias';
+import { fichajeAbierto, fichajeCerrado, MARGEN_FICHAJE_MIN, MARGEN_CREADA_TARDE_MIN, indiceProfesores, buscaProfesor } from '@/lib/asignacionGuardias';
 import { enlaceDocumento } from '@/lib/adjuntos';
 import MiContadorGuardias from '@/components/MiContadorGuardias';
 import MisFranjasGuardia from '@/components/MisFranjasGuardia';
@@ -128,11 +128,18 @@ function claveLaxaDeAbrev(abrev) {
   return sinTildes(`${raiz.slice(0, 3)}|${nom.replace(/\./g, '').trim()}`).toLowerCase();
 }
 // Nombre de la persona a partir de la sigla del cuadrante.
+// Primero la clave exacta; después el MISMO motor que asigna las guardias
+// en el servidor (iniciales de los dos apellidos). La clave laxa queda
+// como último recurso y solo si no es ambigua: «gar|a» valía para todos
+// los García con nombre en A y pintaba a Alfonso García Cámara en la
+// guardia de Arturo García Casarrubios («Gar. B, A»).
 function nombreLargo(mapa, abrev) {
   if (!abrev) return '';
-  return mapa[sinTildes(abrev).toLowerCase().replace(/\s/g, '')]
-    || mapa['~' + claveLaxaDeAbrev(abrev)]
-    || abrev;
+  const directo = mapa[sinTildes(abrev).toLowerCase().replace(/\s/g, '')];
+  if (directo) return directo;
+  const p = mapa.__indice ? buscaProfesor(mapa.__indice, abrev) : null;
+  if (p) return `${p.apellidos}, ${p.nombre}`;
+  return mapa['~' + claveLaxaDeAbrev(abrev)] || abrev;
 }
 /**
  * Clave de un nombre que no depende del orden ni de las tildes.
@@ -236,8 +243,12 @@ export default function Guardias() {
     (profes || []).forEach(p => {
       const clave = claveAbreviatura(p.apellidos, p.nombre);
       mapa[clave] = `${p.apellidos}, ${p.nombre}`;
-      mapa['~' + claveLaxa(p.apellidos, p.nombre)] = `${p.apellidos}, ${p.nombre}`;
+      // Si dos personas comparten la clave laxa, no vale para ninguna.
+      const kl = '~' + claveLaxa(p.apellidos, p.nombre);
+      const nl = `${p.apellidos}, ${p.nombre}`;
+      mapa[kl] = (kl in mapa && mapa[kl] !== nl) ? '' : nl;
     });
+    Object.defineProperty(mapa, '__indice', { value: indiceProfesores(profes || [], []), enumerable: false });
     setMapaProf(mapa);
     setProfsList(profes || []);
 

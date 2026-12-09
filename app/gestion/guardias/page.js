@@ -11,7 +11,7 @@ import { consulta } from '@/lib/consulta';
 import { departamentoASector } from '@/lib/sectores';
 import { getCursoActual } from '@/lib/curso';
 import RepartoGuardias from '@/components/RepartoGuardias';
-import { esHoraSinAlumnos, actividadOcupaHora, companeroDeDesdoble, indiceProfesores } from '@/lib/asignacionGuardias';
+import { esHoraSinAlumnos, actividadOcupaHora, companeroDeDesdoble, indiceProfesores, buscaProfesor } from '@/lib/asignacionGuardias';
 import { esGrupoCiclo, normGrupo } from '@/lib/grupos';
 import { esSectorFP } from '@/lib/sectores';
 
@@ -120,6 +120,11 @@ function nombreLargo(mapa, abrev) {
   if (!abrev) return '';
   const directo = mapa[sinTildes(abrev).toLowerCase().replace(/\s/g, '')];
   if (directo) return directo;
+  // El mismo motor que asigna en el servidor (iniciales de los dos
+  // apellidos). La clave laxa solo si no es ambigua: «gar|a» pintaba a
+  // Alfonso García Cámara en la guardia de Arturo García Casarrubios.
+  const p = mapa.__indice ? buscaProfesor(mapa.__indice, abrev) : null;
+  if (p) return `${p.apellidos}, ${p.nombre}`;
   const laxo = mapa['~' + claveLaxaDeAbrev(abrev)];
   return laxo || abrev;
 }
@@ -197,8 +202,12 @@ export default function GestionGuardias() {
     const mapa = {};
     (profes || []).forEach(p => {
       mapa[claveAbreviatura(p.apellidos, p.nombre)] = `${p.apellidos}, ${p.nombre}`;
-      mapa['~' + claveLaxa(p.apellidos, p.nombre)] = `${p.apellidos}, ${p.nombre}`;
+      // Si dos personas comparten la clave laxa, no vale para ninguna.
+      const kl = '~' + claveLaxa(p.apellidos, p.nombre);
+      const nl = `${p.apellidos}, ${p.nombre}`;
+      mapa[kl] = (kl in mapa && mapa[kl] !== nl) ? '' : nl;
     });
+    Object.defineProperty(mapa, '__indice', { value: indiceProfesores(profes || [], []), enumerable: false });
     setMapaProf(mapa);
     setProfsList(profes || []);
 
