@@ -134,6 +134,16 @@ export async function POST(request) {
       return Response.json({ error: escritura.error.message }, { status: 500 });
     }
 
+    // Si completa la ficha provisional de un sustituto, el horario que se
+    // le traspasó iba con el nombre del alta rápida («…, Antonio»). Se pone
+    // el que acaba de escribir («…, Antonio Luis») para que todo case.
+    if (prof && corregirEmail) {
+      await supa().from('horarios_profesores')
+        .update({ profesor_nombre_pdf: `${apellidos}, ${nombre}` })
+        .eq('profesor_id', prof.id)
+        .not('titular_original_id', 'is', null);
+    }
+
     return Response.json({ estado: 'registrado', nombre });
   } catch (e) {
     return Response.json({ error: e.message }, { status: 500 });
