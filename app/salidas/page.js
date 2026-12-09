@@ -12,8 +12,9 @@ import { useState, useEffect, useRef } from 'react';
  *   · Dirección        → equipo directivo: todas, con filtros y CSV
  *
  * No es una ausencia: no genera guardias. Si la salida coincide con una
- * hora de clase o de guardia, no se deja registrar aquí y se lleva a
- * Ausencias. Todo pasa por /api/salidas, que es quien comprueba quién
+ * hora de clase, hay que indicar el profesor acompañante que se queda con
+ * el grupo. Si coincide con una guardia, no se deja registrar aquí y se
+ * lleva a Ausencias. Todo pasa por /api/salidas, que es quien comprueba quién
  * puede qué.
  */
 
@@ -64,7 +65,8 @@ export default function Salidas() {
   const [delDpto, setDelDpto]   = useState([]);
   const [todas, setTodas]       = useState([]);
 
-  const [form, setForm] = useState({ tipo: '', fecha: hoyMadrid(), hora_salida: ahoraHHMM(), duracion_min: 60, observaciones: '' });
+  const [form, setForm] = useState({ tipo: '', fecha: hoyMadrid(), hora_salida: ahoraHHMM(), duracion_min: 60, observaciones: '', acompanante_id: '' });
+  const [companeros, setCompaneros] = useState([]);   // para elegir acompañante
   const [comprobacion, setComprobacion] = useState(null);   // { pisadas, hora_vuelta_prevista } | { error }
   const [enviando, setEnviando] = useState(false);
   const temporizador = useRef(null);
@@ -146,12 +148,20 @@ export default function Salidas() {
     return () => clearTimeout(temporizador.current);
   }, [form.fecha, form.hora_salida, form.duracion_min, vista]);
 
+  // La lista de compañeros solo se pide si hace falta elegir acompañante
+  useEffect(() => {
+    const hace = (comprobacion?.pisadas || []).some(p => p.tipo === 'clase');
+    if (!hace || companeros.length) return;
+    leer('profesores').then(d => setCompaneros(d?.profesores || []));
+  }, [comprobacion]);
+
   async function salir() {
     if (!form.tipo) return avisar('Elige el tipo de salida.');
+    if (faltaAcompanante) return avisar('Indica el profesor acompañante que se queda con el grupo.');
     setEnviando(true);
     try {
       await post('crear', null, form);
-      setForm(f => ({ ...f, tipo: '', observaciones: '' }));
+      setForm(f => ({ ...f, tipo: '', observaciones: '', acompanante_id: '' }));
       await cargar('mias');
       setVista('mias');
       avisar('✅ Salida registrada. Cuando vuelvas, pulsa «He vuelto».', 'ok');
@@ -181,11 +191,12 @@ export default function Salidas() {
   }
 
   function descargarCSV(filas) {
-    const cab = ['Fecha', 'Profesor/a', 'Departamento', 'Tipo', 'Hora salida', 'Duración (min)', 'Vuelta prevista', 'Vuelta real', 'Estado', 'Observaciones'];
+    const cab = ['Fecha', 'Profesor/a', 'Departamento', 'Tipo', 'Hora salida', 'Duración (min)', 'Vuelta prevista', 'Vuelta real', 'Estado', 'Horas de clase', 'Profesor acompañante', 'Observaciones'];
     const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const lineas = filas.map(s => [
       s.fecha, s.profesor_nombre, s.departamento, tipoDe(s.tipo).largo, fmtHora(s.hora_salida), s.duracion_min,
-      fmtHora(s.hora_vuelta_prevista), fmtHora(s.hora_vuelta_real), ESTADOS[s.estado]?.label || s.estado, s.observaciones,
+      fmtHora(s.hora_vuelta_prevista), fmtHora(s.hora_vuelta_real), ESTADOS[s.estado]?.label || s.estado,
+      Array.isArray(s.horas_clase) ? s.horas_clase.map(h => `${h.hora} ${h.grupo || ''}`.trim()).join(', ') : '', s.acompanante_nombre, s.observaciones,
     ].map(esc).join(';'));
     const blob = new Blob(['﻿' + [cab.map(esc).join(';'), ...lineas].join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
@@ -206,7 +217,10 @@ export default function Salidas() {
   const fueraDpto = delDpto.filter(s => s.estado === 'fuera');
   const fueraTodas = todas.filter(s => s.estado === 'fuera');
   const pisadas = comprobacion?.pisadas || [];
-  const bloqueada = pisadas.length > 0;
+  const guardiasPisadas = pisadas.filter(p => p.tipo === 'guardia');
+  const clasesPisadas = pisadas.filter(p => p.tipo === 'clase');
+  const bloqueada = guardiasPisadas.length > 0;
+  const faltaAcompanante = !bloqueada && clasesPisadas.length > 0 && !form.acompanante_id;
 
   const pestañas = [
     { id: 'salir', label: '🚪 Salgo ahora' },
@@ -279,7 +293,7 @@ export default function Salidas() {
         {vista === 'salir' && !abierta && (
           <div style={tarjeta}>
             <div style={nota('#f0f9ff', '#7dd3fc', '#075985')}>
-              Para salidas cortas en horas <strong>sin clase ni guardia</strong>: compras para el taller, visitas a empresa…
+              Para salidas cortas durante la jornada: compras para el taller, ir al repuesto, visitas a empresa… Si es en hora de clase, se queda con el grupo un profesor acompañante.
               {' '}Lo ven tu jefe de departamento y el equipo directivo. Al volver, pulsa <strong>«He vuelto»</strong>.
             </div>
 
@@ -316,19 +330,35 @@ export default function Salidas() {
 
             {comprobacion?.hora_vuelta_prevista && !bloqueada && (
               <div style={{ fontSize: 13.5, color: '#075985', marginBottom: 14 }}>
-                🕐 Vuelta prevista: <strong>{fmtHora(comprobacion.hora_vuelta_prevista)}</strong> · ✓ no coincide con ninguna clase ni guardia
+                🕐 Vuelta prevista: <strong>{fmtHora(comprobacion.hora_vuelta_prevista)}</strong>
+                {clasesPisadas.length === 0 && ' · ✓ no coincide con ninguna clase ni guardia'}
+              </div>
+            )}
+
+            {!bloqueada && clasesPisadas.length > 0 && (
+              <div style={{ ...nota('#fffbeb', '#fcd34d', '#78350f'), marginBottom: 14 }}>
+                <div style={{ fontWeight: 800, marginBottom: 6 }}>👥 Coincide con tu horario de clase:</div>
+                <ul style={{ margin: '0 0 10px 18px', padding: 0 }}>
+                  {clasesPisadas.map((p, i) => (
+                    <li key={i}>{p.hora} · clase{p.grupo ? ` con ${p.grupo}` : ''}{p.aula ? ` (${p.aula})` : ''}</li>
+                  ))}
+                </ul>
+                Puedes salir si se queda con el grupo un <strong>profesor acompañante</strong>. Indica quién:
+                <select style={{ ...input, marginTop: 8 }} value={form.acompanante_id} onChange={e => set('acompanante_id', e.target.value)}>
+                  <option value="">— Elige al profesor acompañante —</option>
+                  {companeros.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+                </select>
+                <div style={{ fontSize: 12.5, marginTop: 6 }}>Si no se queda nadie con el grupo, no es una salida corta: regístrala en <a href={`/ausencias?fecha=${form.fecha}`} style={{ color: '#78350f', fontWeight: 700 }}>Ausencias</a> para que se cubra.</div>
               </div>
             )}
 
             {bloqueada && (
               <div style={{ ...nota('#fef2f2', '#fca5a5', ROJO), marginBottom: 14 }}>
-                <div style={{ fontWeight: 800, marginBottom: 6 }}>⛔ Esta salida coincide con tu horario:</div>
+                <div style={{ fontWeight: 800, marginBottom: 6 }}>⛔ Esta salida coincide con una guardia:</div>
                 <ul style={{ margin: '0 0 10px 18px', padding: 0 }}>
-                  {pisadas.map((p, i) => (
-                    <li key={i}>{p.hora} · {p.tipo === 'guardia' ? 'guardia' : `clase${p.grupo ? ` con ${p.grupo}` : ''}${p.aula ? ` (${p.aula})` : ''}`}</li>
-                  ))}
+                  {guardiasPisadas.map((p, i) => <li key={i}>{p.hora} · guardia</li>)}
                 </ul>
-                Eso no es una salida corta, es una <strong>ausencia</strong>: regístrala en Ausencias marcando esas horas, para que se cubra {pisadas.some(p => p.tipo === 'clase') ? 'tu grupo' : 'tu guardia'}.
+                Eso no es una salida corta, es una <strong>ausencia</strong>: regístrala en Ausencias marcando esa hora, para que conste que falta un profesor de guardia.
                 <div style={{ marginTop: 10 }}>
                   <a href={`/ausencias?fecha=${form.fecha}`} style={{ ...boton, backgroundColor: '#b91c1c', textDecoration: 'none', display: 'inline-block' }}>Ir a Ausencias →</a>
                 </div>
@@ -340,10 +370,10 @@ export default function Salidas() {
               placeholder="Dónde vas, qué vas a comprar, empresa que visitas…"
               value={form.observaciones} onChange={e => set('observaciones', e.target.value)} />
 
-            <button onClick={salir} disabled={enviando || bloqueada || !form.tipo} style={{
+            <button onClick={salir} disabled={enviando || bloqueada || faltaAcompanante || !form.tipo} style={{
               ...boton, width: '100%', marginTop: 16, padding: '14px', fontSize: 16,
-              opacity: (enviando || bloqueada || !form.tipo) ? 0.5 : 1,
-              cursor: (enviando || bloqueada || !form.tipo) ? 'not-allowed' : 'pointer',
+              opacity: (enviando || bloqueada || faltaAcompanante || !form.tipo) ? 0.5 : 1,
+              cursor: (enviando || bloqueada || faltaAcompanante || !form.tipo) ? 'not-allowed' : 'pointer',
             }}>
               {enviando ? '⏳ Registrando...' : '🚪 Registrar la salida'}
             </button>
@@ -447,6 +477,11 @@ function Fila({ s, conNombre = false }) {
           {e.emoji} {e.label}
         </span>
       </div>
+      {s.acompanante_id && (
+        <div style={{ fontSize: 13, color: '#78350f', marginTop: 6 }}>
+          👥 En hora de clase{Array.isArray(s.horas_clase) && s.horas_clase.length ? ` (${s.horas_clase.map(h => `${h.hora}${h.grupo ? ` ${h.grupo}` : ''}`).join(', ')})` : ''} · se queda con el grupo <strong>{s.acompanante_nombre || 'un compañero'}</strong>
+        </div>
+      )}
       {s.observaciones && <div style={{ fontSize: 13, color: '#374151', marginTop: 8, whiteSpace: 'pre-wrap' }}>📝 {s.observaciones}</div>}
     </div>
   );

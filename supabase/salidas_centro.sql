@@ -41,3 +41,9 @@ CREATE INDEX IF NOT EXISTS salidas_centro_dpto_idx     ON salidas_centro (depart
 ALTER TABLE salidas_centro ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON salidas_centro FROM PUBLIC, anon, authenticated;
 GRANT  ALL ON salidas_centro TO service_role;
+
+-- ── Ampliación (9 dic. 2026, a petición de Alberto Trujillo) ──
+-- Se puede salir en hora de clase si se queda un profesor acompañante
+-- con el grupo. Se guarda quién y en qué horas.
+ALTER TABLE salidas_centro ADD COLUMN IF NOT EXISTS acompanante_id uuid;
+ALTER TABLE salidas_centro ADD COLUMN IF NOT EXISTS horas_clase    jsonb;

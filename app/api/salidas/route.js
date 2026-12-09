@@ -18,11 +18,15 @@ export const dynamic = 'force-dynamic';
  *   · Lo ven: el propio profesor, su jefe de departamento y el equipo
  *     directivo. Nadie aprueba nada: es un registro.
  *   · NO es una ausencia: no genera guardias ni va a la Delegación.
- *   · Si la salida pisa una hora de CLASE con alumnos o una GUARDIA, no
- *     se deja registrar aquí: eso es una ausencia de tipo A y se le lleva
- *     a Ausencias, para que se cubra el grupo o conste que falta un guardia.
- *     Las horas complementarias (reuniones, atención a familias, LFPDU…)
- *     no lo impiden.
+ *   · Si la salida pisa una hora de CLASE con alumnos, se puede salir
+ *     siempre que se quede un PROFESOR ACOMPAÑANTE con el grupo (p. ej.
+ *     ir al repuesto o a comprar algo para Cocina en horario de taller).
+ *     Es obligatorio indicar quién; queda anotado junto con esas horas.
+ *     No genera guardia (a petición de Alberto Trujillo, 9 dic. 2026).
+ *   · Si pisa una GUARDIA, no se deja registrar aquí: eso es una ausencia
+ *     de tipo A y se le lleva a Ausencias, para que conste que falta un
+ *     guardia. Las horas complementarias (reuniones, atención a familias,
+ *     LFPDU…) no lo impiden.
  *
  * La tabla está cerrada al navegador: todo pasa por aquí.
  */
@@ -118,13 +122,17 @@ function validar(d) {
 }
 
 async function conNombres(sb, filas) {
-  const ids = [...new Set((filas || []).map(s => s.profesor_id).filter(Boolean))];
+  const ids = [...new Set((filas || []).flatMap(s => [s.profesor_id, s.acompanante_id]).filter(Boolean))];
   let nombres = {};
   if (ids.length) {
     const { data } = await sb.from('profesores').select('id, nombre, apellidos').in('id', ids);
     nombres = Object.fromEntries((data || []).map(p => [p.id, nombreDe(p)]));
   }
-  return (filas || []).map(s => ({ ...s, profesor_nombre: nombres[s.profesor_id] || '' }));
+  return (filas || []).map(s => ({
+    ...s,
+    profesor_nombre: nombres[s.profesor_id] || '',
+    acompanante_nombre: s.acompanante_id ? (nombres[s.acompanante_id] || '') : '',
+  }));
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -141,6 +149,17 @@ export async function GET(request) {
   const sb = supa();
   const params = new URL(request.url).searchParams;
   const vista = params.get('vista') || 'mias';
+
+  // Lista de compañeros para elegir acompañante
+  if (vista === 'profesores') {
+    const { data } = await sb.from('profesores').select('id, nombre, apellidos, tipo_contrato')
+      .eq('estado', 'activo').order('apellidos');
+    return Response.json({
+      profesores: (data || [])
+        .filter(p => p.id !== sesion.id && p.tipo_contrato !== 'Plaza vacante')
+        .map(p => ({ id: p.id, nombre: `${p.apellidos || ''}, ${p.nombre || ''}`.trim() })),
+    });
+  }
   const desde = params.get('desde');
   const hasta = params.get('hasta');
 
@@ -195,11 +214,24 @@ export async function POST(request) {
       const pisadas = await horasQuePisa(sb, sesion.id, s.fecha, s.hora_salida, s.duracion_min);
       if (accion === 'comprobar') return Response.json({ ok: true, pisadas, hora_vuelta_prevista: s.hora_vuelta_prevista });
 
-      if (pisadas.length) {
+      if (pisadas.some(p => p.tipo === 'guardia')) {
         return Response.json({
-          error: 'La salida coincide con horas de clase o de guardia: eso es una ausencia y hay que registrarla en Ausencias.',
+          error: 'La salida coincide con una guardia: eso es una ausencia y hay que registrarla en Ausencias.',
           pisadas,
         }, { status: 409 });
+      }
+
+      // En hora de clase: obligatorio el profesor acompañante que se queda con el grupo
+      const clases = pisadas.filter(p => p.tipo === 'clase');
+      let acompananteId = null;
+      if (clases.length) {
+        acompananteId = String(datos?.acompanante_id || '');
+        if (!acompananteId) {
+          return Response.json({ error: 'La salida coincide con horas de clase: indica el profesor acompañante que se queda con el grupo.', pisadas }, { status: 400 });
+        }
+        if (acompananteId === sesion.id) return Response.json({ error: 'El acompañante tiene que ser otro profesor' }, { status: 400 });
+        const { data: ac } = await sb.from('profesores').select('id').eq('id', acompananteId).eq('estado', 'activo');
+        if (!ac?.length) return Response.json({ error: 'No se encuentra al profesor acompañante' }, { status: 400 });
       }
 
       // Una sola salida abierta a la vez
@@ -217,9 +249,14 @@ export async function POST(request) {
         curso_academico: await getCursoActual(),
         profesor_id: yo.id,
         departamento: yo.departamento || null,
+        acompanante_id: acompananteId,
+        horas_clase: clases.length ? clases : null,
         estado: 'fuera',
       }]).select('*');
-      if (error) return Response.json({ error: error.message }, { status: 500 });
+      if (error) {
+        const falta = /acompanante_id|horas_clase/.test(error.message || '');
+        return Response.json({ error: falta ? 'Falta ejecutar en Supabase la ampliación de supabase/salidas_centro.sql (acompañante).' : error.message }, { status: 500 });
+      }
       return Response.json({ ok: true, salida: (data || [])[0] });
     }
 
