@@ -278,10 +278,26 @@ export async function POST(request) {
         creada_por: sesion.nombre || 'Dirección',
       };
 
+      // Imágenes del aviso (capturas, carteles): solo las subidas al
+      // almacén de carteles o las de la propia app (/avisos/...). Hasta 6.
+      const baseCarteles = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/carteles/`;
+      const imagenes = (Array.isArray(datos.imagenes) ? datos.imagenes : [])
+        .map(u => String(u || '').trim())
+        .filter(u => u.startsWith(baseCarteles) || /^\/avisos\/[\w.-]+$/.test(u))
+        .slice(0, 6);
+      if (imagenes.length) fila.imagenes = imagenes;
+      // Caducidad de una ventana: un número de horas desde ahora
+      const horas = Number(datos.caduca_horas);
+      if (tipo === 'aviso' && Number.isFinite(horas) && horas > 0 && horas <= 24 * 60) {
+        fila.caduca_at = new Date(Date.now() + horas * 3600000).toISOString();
+      }
+
       const { data, error } = await cliente.from('comunicaciones').insert([fila]).select('id');
       if (error) {
         const falta = tipo === 'banner' && /tipo_check/.test(error.message || '');
-        return Response.json({ error: falta ? 'Falta ejecutar supabase/avisos_banner.sql en Supabase.' : error.message }, { status: 500 });
+        const sinImagenes = /imagenes/.test(error.message || '');
+        return Response.json({ error: falta ? 'Falta ejecutar supabase/avisos_banner.sql en Supabase.'
+          : sinImagenes ? 'Falta ejecutar supabase/comunicaciones_imagenes.sql en Supabase.' : error.message }, { status: 500 });
       }
       // Notificación al móvil de cada destinatario, para que se entere
       // aunque no tenga la aplicación abierta. Una sola, al publicar.

@@ -156,10 +156,13 @@ export default function AvisoComunicacion() {
     <div style={{
       position: 'fixed', inset: 0, zIndex: 9998,
       backgroundColor: 'rgba(15,23,42,0.8)',
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
+      display: 'flex',
       padding: 16, overflowY: 'auto',
     }}>
+      {/* margin auto: centrado, y si el aviso es largo (con imágenes) se
+          puede bajar hasta el botón sin que se corte la parte de arriba */}
       <div style={{
+        margin: 'auto',
         backgroundColor: 'white', borderRadius: 18, maxWidth: 540, width: '100%',
         boxShadow: '0 20px 50px rgba(0,0,0,0.4)', overflow: 'hidden',
       }}>
@@ -188,6 +191,16 @@ export default function AvisoComunicacion() {
           <div style={{ fontSize: 14, color: '#444', lineHeight: 1.65, marginBottom: 16, whiteSpace: 'pre-wrap' }}>
             {c.mensaje}
           </div>
+
+          {Array.isArray(c.imagenes) && c.imagenes.length > 0 && (
+            <div style={{ display: 'grid', gap: 10, marginBottom: 16 }}>
+              {c.imagenes.map((u, i) => (
+                <a key={i} href={u} target="_blank" rel="noopener" title="Abrir en grande">
+                  <img src={u} alt="" style={{ width: '100%', borderRadius: 10, border: '1px solid #e2e8f0', display: 'block' }} />
+                </a>
+              ))}
+            </div>
+          )}
 
           {esConvocatoria && (c.fecha_reunion || c.hora_reunion || c.lugar) && (
             <div style={{ padding: '13px 15px', borderRadius: 10, backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', marginBottom: 16, fontSize: 13.5, lineHeight: 1.8 }}>

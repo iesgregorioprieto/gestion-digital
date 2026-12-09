@@ -17,6 +17,7 @@ import { useState, useEffect } from 'react';
 import { consulta } from '@/lib/consulta';
 import { DEPARTAMENTOS } from '@/lib/sectores';
 import PanelEquipos from './PanelEquipos';
+import { reducirImagen } from '@/lib/reducirImagen';
 
 const VERDE = '#1e6b2e';
 const AZUL  = '#1e3a5f';
@@ -54,6 +55,8 @@ export default function GestionComunicaciones() {
   // en el banner «Hoy» hasta una fecha)
   const [modoAviso, setModoAviso] = useState('ventana');
   const [hastaBanner, setHastaBanner] = useState('');
+  const [caducaHoras, setCaducaHoras] = useState('');   // ventana: '' = hasta que se lea
+  const [fotos, setFotos] = useState([]);                // imágenes elegidas (File)
   const [titulo, setTitulo] = useState('');
   const [texto, setTexto] = useState('');
   const [ambitos, setAmbitos] = useState(['claustro']);
@@ -250,6 +253,24 @@ export default function GestionComunicaciones() {
     if (enBanner && !hastaBanner) return aviso('Indica hasta qué día se muestra en el banner.', 'error');
 
     setGuardando(true);
+    // Primero las imágenes: si alguna falla, no se publica nada
+    const imagenes = [];
+    for (const f of fotos) {
+      const fd = new FormData();
+      fd.append('archivo', await reducirImagen(f));
+      fd.append('carpeta', 'comunicaciones');
+      fd.append('bucket', 'carteles');
+      let d = {};
+      try {
+        const rs = await fetch('/api/documento', { method: 'POST', body: fd });
+        d = rs.status === 413 ? { error: 'la imagen pesa demasiado' } : await rs.json().catch(() => ({}));
+      } catch { d = { error: 'sin conexión con el servidor' }; }
+      if (!d.url) {
+        setGuardando(false);
+        return aviso(`No se pudo subir «${f.name}»: ${d.error || 'error del servidor'}. El aviso no se ha publicado.`, 'error');
+      }
+      imagenes.push(d.url);
+    }
     const r = await fetch('/api/comunicaciones', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -258,6 +279,8 @@ export default function GestionComunicaciones() {
         datos: {
           tipo: enBanner ? 'banner' : 'aviso', titulo, mensaje: texto, ambito: ambitos,
           caduca_at: enBanner ? new Date(`${hastaBanner}T23:59:59`).toISOString() : null,
+          caduca_horas: !enBanner && caducaHoras ? Number(caducaHoras) : null,
+          imagenes,
           departamento: ambitos.includes('departamento') ? dptos : null,
           destinatarios: ambitos.includes('manual') ? elegidos : null,
           equipos: ambitos.includes('equipo') ? equiposElegidos : null,
@@ -273,7 +296,7 @@ export default function GestionComunicaciones() {
         ? `📌 Publicado en el banner de sus destinatarios hasta el ${hastaBanner.split('-').reverse().join('/')}.`
         : `📢 Aviso publicado para ${d.destinatarios ?? '?'} profesores. Notificación enviada a ${d.enviados || 0} móviles; al resto le saltará al volver a la app.`,
         d.destinatarios === 0 ? 'error' : 'ok');
-      setTitulo(''); setTexto(''); setModoAviso('ventana'); setHastaBanner('');
+      setTitulo(''); setTexto(''); setModoAviso('ventana'); setHastaBanner(''); setCaducaHoras(''); setFotos([]);
       setElegidos([]); setAmbitos(['claustro']); setDptos([]); setEquiposElegidos([]);
       setVista('lista');
       cargar();
@@ -373,6 +396,17 @@ export default function GestionComunicaciones() {
                   </button>
                 ))}
               </div>
+              {modoAviso === 'ventana' && (
+                <div style={{ marginTop: 10 }}>
+                  <label style={{ fontSize: 12.5, fontWeight: 700, color: AZUL }}>¿Cuánto tiempo sale?</label>
+                  <select value={caducaHoras} onChange={e => setCaducaHoras(e.target.value)} style={{ ...campo, marginTop: 4 }}>
+                    <option value="">Hasta que cada uno lo lea</option>
+                    <option value="24">24 horas (a quien no haya entrado antes, ya no le sale)</option>
+                    <option value="48">48 horas</option>
+                    <option value="168">Una semana</option>
+                  </select>
+                </div>
+              )}
               {modoAviso === 'banner' && (
                 <div style={{ marginTop: 10 }}>
                   <label style={{ fontSize: 12.5, fontWeight: 700, color: AZUL }}>Mostrar hasta el día (incluido) *</label>
@@ -400,6 +434,26 @@ export default function GestionComunicaciones() {
                 style={{ ...campo, resize: 'vertical', lineHeight: 1.5 }}
                 placeholder="Lo que quieres comunicar." />
             </div>
+
+            {modoAviso === 'ventana' && (
+              <div style={{ marginBottom: 14 }}>
+                <label style={{ fontSize: 13, fontWeight: 700, color: AZUL, display: 'block', marginBottom: 6 }}>🖼️ Imágenes (opcional, hasta 6)</label>
+                <input type="file" accept="image/*" multiple
+                  onChange={e => { setFotos(prev => [...prev, ...Array.from(e.target.files || [])].slice(0, 6)); e.target.value = ''; }} />
+                {fotos.length > 0 && (
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+                    {fotos.map((f, i) => (
+                      <div key={i} style={{ position: 'relative' }}>
+                        <img src={URL.createObjectURL(f)} alt="" style={{ height: 80, borderRadius: 6, border: '1px solid #e2e8f0' }} />
+                        <button type="button" onClick={() => setFotos(prev => prev.filter((_, j) => j !== i))}
+                          style={{ position: 'absolute', top: 2, right: 2, border: 'none', borderRadius: 10, backgroundColor: ROJO, color: 'white', fontSize: 11, cursor: 'pointer', padding: '1px 6px' }}>✕</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 4 }}>Salen debajo del mensaje; al tocarlas se abren en grande.</div>
+              </div>
+            )}
 
             <div style={{ marginBottom: 14 }}>
               <label style={{ fontSize: 13, fontWeight: 700, color: AZUL, display: 'block', marginBottom: 6 }}>¿A quién? *</label>
