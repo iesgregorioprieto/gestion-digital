@@ -240,9 +240,8 @@ export default function PanelProfesor() {
       descripcion: 'Marca cuándo sales un rato (compras de taller, visita a empresa…) y cuándo vuelves',
       href: '/salidas',
       disponible: true,
-      // En prueba: de momento solo la ve el equipo directivo. Para abrirla
-      // a todo el claustro, cambiar a ['todos'].
-      roles: ['director', 'secretario', 'jefe_estudios'],
+      // Abierto a todo el claustro (Luis Javier, 9 dic. 2026)
+      roles: ['todos'],
       color: '#0369a1', bg: '#f0f9ff', border: '#7dd3fc',
     },
     {
