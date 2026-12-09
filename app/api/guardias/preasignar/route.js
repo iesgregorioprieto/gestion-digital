@@ -28,6 +28,7 @@ import {
 } from '@/lib/asignacionGuardias';
 import { normSector, esSectorRecreo, esSectorFP } from '@/lib/sectores';
 import { normGrupo, separarGrupoAula } from '@/lib/grupos';
+import { clasificarDia } from '@/lib/curso';
 
 const FICHADAS = ['confirmado', 'realizado'];
 
@@ -104,6 +105,25 @@ async function cursoActivo(cliente) {
   return hoy.getMonth() >= 8 ? `${anio}-${anio + 1}` : `${anio - 1}-${anio}`;
 }
 
+/**
+ * Calendario del centro (curso y periodos no lectivos) leído con la clave
+ * de servidor, en el formato que espera clasificarDia() de lib/curso.js.
+ * Si no se puede leer, se comporta como antes: solo salta el fin de semana.
+ */
+async function calendarioCentro(cliente, curso) {
+  try {
+    const [{ data: cfgs }, { data: per }] = await Promise.all([
+      cliente.from('config_centro').select('*').eq('activo', true).limit(1),
+      cliente.from('periodos_no_lectivos').select('*').eq('curso', curso),
+    ]);
+    const config = (cfgs || [])[0] || null;
+    return { config, periodos: per || [], configurado: !!config };
+  } catch (e) {
+    console.error('leer calendario del centro:', e?.message);
+    return { config: null, periodos: [], configurado: false };
+  }
+}
+
 async function sesionDe(request) {
   const secreto = process.env.SESSION_SECRET;
   if (!secreto) return null;
@@ -149,19 +169,28 @@ export async function POST(request) {
     // Lo de mañana es orientativo y se volverá a calcular mañana por la
     // mañana: sirve para que alguien sepa que en principio le toca, no
     // para darlo por cerrado.
-    const dias = [];
-    let f = fecha;
-    for (let i = 0; i < 5 && dias.length < 2; i++) {
-      const ds = diaSemanaEs(f);
-      if (ds !== 'sabado' && ds !== 'domingo') dias.push({ fecha: f, diaSemana: ds });
-      f = sumarDias(f, 1);
-    }
-    if (dias.length === 0) {
-      return Response.json({ ok: true, creadas: 0, motivo: 'fin_de_semana' });
-    }
-
     const cliente = supa();
     const curso = await cursoActivo(cliente);
+
+    // Días sin clase: además del fin de semana, los no lectivos de Datos
+    // del centro (puentes, Navidad, festivos locales) y lo que queda fuera
+    // del periodo lectivo. Antes solo se saltaba el fin de semana y el
+    // 7/12/2026 se generaron guardias que luego salían «sin fichar»
+    // (incidencia #264, José Lorenzo Huertas).
+    const cfgDias = await calendarioCentro(cliente, curso);
+    const dias = [];
+    let f = fecha;
+    for (let i = 0; i < 10 && dias.length < 2; i++) {
+      if (clasificarDia(f, cfgDias).tipo === 'lectivo') {
+        dias.push({ fecha: f, diaSemana: diaSemanaEs(f) });
+      }
+      f = sumarDias(f, 1);
+    }
+    // Si hoy no es lectivo no se reparte nada, tampoco lo de mañana:
+    // ya se hará mañana por la mañana desde el cron.
+    if (dias.length === 0 || dias[0].fecha !== fecha) {
+      return Response.json({ ok: true, creadas: 0, motivo: 'dia_no_lectivo' });
+    }
 
     // ─── Horarios del curso (paginados) ───
     let horarios = [];
