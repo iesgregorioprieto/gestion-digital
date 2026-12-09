@@ -13,9 +13,13 @@ export const dynamic = 'force-dynamic';
  * Para marcar: «➕ Añadir punto» y tocar el sitio en el plano.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { PLANOS, TIPOS_PUNTO, tipoPorId, planoPorId } from '@/lib/planos';
+import { PLANOS, TIPOS_PUNTO, tipoPorId } from '@/lib/planos';
 import { reducirImagen } from '@/lib/reducirImagen';
 import { enlaceDocumento } from '@/lib/adjuntos';
+import IconoTipo from '@/components/IconoTipo';
+import NuevoPlano from '@/components/planos/NuevoPlano';
+import GestorTipos from '@/components/planos/GestorTipos';
+import VisorFoto from '@/components/planos/VisorFoto';
 
 const azul = '#1a3a6b';
 const ZOOM_MIN = 1, ZOOM_MAX = 8;
@@ -25,7 +29,16 @@ const normal = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toL
 
 export default function Planos() {
   const [planoId, setPlanoId] = useState(PLANOS[0].id);
-  const plano = planoPorId(planoId);
+  // Planos subidos y tipos creados desde la app (sugerencia #263)
+  const [planosExtra, setPlanosExtra] = useState([]);
+  const [tiposExtra, setTiposExtra] = useState([]);
+  const [faltaAmpliacion, setFaltaAmpliacion] = useState(false);
+  const [ventana, setVentana] = useState(null);       // 'plano' · 'tipos' · { foto } · 'borrar_plano'
+  const todosPlanos = useMemo(() => [...PLANOS, ...planosExtra], [planosExtra]);
+  const plano = todosPlanos.find(p => p.id === planoId) || PLANOS[0];
+  const esSubido = !PLANOS.some(p => p.id === planoId);
+  const todosTipos = useMemo(() => [...TIPOS_PUNTO, ...tiposExtra], [tiposExtra]);
+  const tipoDe = id => tipoPorId(id, tiposExtra);
   const [puntos, setPuntos] = useState([]);
   const [cargando, setCargando] = useState(true);
   const [faltaTabla, setFaltaTabla] = useState(false);
@@ -75,7 +88,10 @@ export default function Planos() {
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || 'No se pudieron cargar los puntos');
       setPuntos(d.puntos || []);
+      setPlanosExtra(d.planos || []);
+      setTiposExtra(d.tipos || []);
       setFaltaTabla(!!d.falta_tabla);
+      setFaltaAmpliacion(!!d.falta_ampliacion);
     } catch (e) { setAviso(e.message); }
     setCargando(false);
   };
@@ -86,7 +102,7 @@ export default function Planos() {
     const q = normal(busca);
     return delPlano.filter(p =>
       (filtro.size === 0 || filtro.has(p.tipo)) &&
-      (!q || normal(`${p.nombre} ${p.controla || ''} ${p.observaciones || ''} ${tipoPorId(p.tipo).label}`).includes(q)));
+      (!q || normal(`${p.nombre} ${p.controla || ''} ${p.observaciones || ''} ${tipoDe(p.tipo).label}`).includes(q)));
   }, [delPlano, filtro, busca]);
   const cuenta = useMemo(() => {
     const c = {}; delPlano.forEach(p => { c[p.tipo] = (c[p.tipo] || 0) + 1; }); return c;
@@ -248,7 +264,22 @@ export default function Planos() {
   });
 
   // ─── Pintar ───
-  const tipoForm = form ? tipoPorId(form.tipo) : null;
+  const tipoForm = form ? tipoDe(form.tipo) : null;
+  const cuentaTodos = {}; puntos.forEach(p => { cuentaTodos[p.tipo] = (cuentaTodos[p.tipo] || 0) + 1; });
+  const fotoAbierta = ventana?.foto && abierto ? (abierto.fotos || []).find(f => f.url === ventana.foto) : null;
+
+  const quitarPlano = async () => {
+    try {
+      await llamar({ accion: 'borrar_plano', id: planoId });
+      setPlanosExtra(ps => ps.filter(p => p.id !== planoId));
+      setPlanoId(PLANOS[0].id); setVentana(null); reiniciar();
+    } catch (e) { setAviso(e.message); setVentana(null); }
+  };
+  const guardarMarcas = async marcas => {
+    const d = await llamar({ accion: 'marcas_foto', id: abierto.id, url: ventana.foto, marcas });
+    setPuntos(ps => ps.map(p => p.id === d.punto.id ? d.punto : p));
+    setVentana(null);
+  };
 
   return (
     <div style={{ minHeight: '100vh', backgroundColor: '#f0f4f0', fontFamily: 'system-ui, sans-serif' }}>
@@ -278,30 +309,47 @@ export default function Planos() {
             ⚠️ Falta preparar la base de datos: ejecuta <b>supabase/planos.sql</b> en Supabase → SQL Editor. Mientras tanto se ve el plano pero no se pueden guardar puntos.
           </div>
         )}
+        {faltaAmpliacion && !faltaTabla && (
+          <div className="no-imprimir" style={cajaAviso('#fffbeb', '#fbbf24', '#78350f')}>
+            ⚠️ Para añadir planos y tipos nuevos falta ejecutar <b>supabase/planos_ampliacion.sql</b> en Supabase → SQL Editor.
+          </div>
+        )}
         {aviso && (
           <div className="no-imprimir" style={cajaAviso('#fef2f2', '#fca5a5', '#991b1b')} onClick={() => setAviso('')}>
             {aviso} <span style={{ float: 'right', cursor: 'pointer' }}>✕</span>
           </div>
         )}
 
-        {/* PLANOS (de momento uno; aquí irán los de cada edificio y planta) */}
-        {PLANOS.length > 1 && (
-          <div className="no-imprimir" style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-            {PLANOS.map(p => (
-              <button key={p.id} onClick={() => { setPlanoId(p.id); setSel(null); setForm(null); reiniciar(); }}
-                style={chip(p.id === planoId, azul)}>{p.corto}</button>
-            ))}
+        {/* PLANOS: los del centro y los subidos desde la app */}
+        <div className="no-imprimir" style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+          {todosPlanos.map(p => (
+            <button key={p.id} onClick={() => { setPlanoId(p.id); setSel(null); setForm(null); reiniciar(); }}
+              style={chip(p.id === planoId, azul)}>{p.corto}</button>
+          ))}
+          <button onClick={() => setVentana('plano')} disabled={faltaAmpliacion}
+            style={{ ...chip(false, '#16a34a'), borderStyle: 'dashed', opacity: faltaAmpliacion ? 0.4 : 1 }}>➕ Añadir plano</button>
+          {esSubido && (
+            <button onClick={() => setVentana('borrar_plano')} style={{ ...chip(false, '#dc2626'), borderStyle: 'dashed' }}>🗑️ Quitar este plano</button>
+          )}
+        </div>
+        {ventana === 'borrar_plano' && (
+          <div className="no-imprimir" style={cajaAviso('#fef2f2', '#fca5a5', '#991b1b')}>
+            ¿Quitar el plano «{plano.titulo}»? Solo se puede si no tiene puntos.
+            <button onClick={quitarPlano} style={{ ...btn, marginLeft: 10, padding: '3px 10px', backgroundColor: '#dc2626', color: 'white', borderColor: '#dc2626' }}>Sí, quitar</button>
+            <button onClick={() => setVentana(null)} style={{ ...btn, marginLeft: 6, padding: '3px 10px' }}>No</button>
           </div>
         )}
 
         {/* FILTROS POR TIPO (sirven de leyenda) */}
         <div className="no-imprimir" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
           <button onClick={() => setFiltro(new Set())} style={chip(filtro.size === 0, azul)}>Todos · {delPlano.length}</button>
-          {TIPOS_PUNTO.map(t => (
+          {todosTipos.map(t => (
             <button key={t.id} onClick={() => alternarFiltro(t.id)} style={chip(filtro.has(t.id), t.color)}>
-              {t.emoji} {t.label}{cuenta[t.id] ? ` · ${cuenta[t.id]}` : ''}
+              <IconoTipo t={t} tam={13} color={filtro.has(t.id) ? 'white' : t.color} /> {t.label}{cuenta[t.id] ? ` · ${cuenta[t.id]}` : ''}
             </button>
           ))}
+          <button onClick={() => setVentana('tipos')} disabled={faltaAmpliacion}
+            style={{ ...chip(false, '#16a34a'), borderStyle: 'dashed', opacity: faltaAmpliacion ? 0.4 : 1 }}>➕ Tipo de componente</button>
         </div>
 
         <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start', flexWrap: 'wrap' }}>
@@ -345,7 +393,7 @@ export default function Planos() {
                   style={{ width: '100%', height: '100%', display: 'block', pointerEvents: 'none' }} />
 
                 {visibles.map(p => {
-                  const t = tipoPorId(p.tipo);
+                  const t = tipoDe(p.tipo);
                   const activo = p.id === sel;
                   return (
                     <button key={p.id} data-punto title={`${t.label}: ${p.nombre}`}
@@ -358,7 +406,7 @@ export default function Planos() {
                         backgroundColor: t.color, color: 'white', fontSize: 11, lineHeight: 1,
                         boxShadow: activo ? '0 0 0 4px rgba(17,24,39,0.25)' : '0 1px 4px rgba(0,0,0,0.45)',
                         cursor: 'pointer', zIndex: activo ? 3 : 2,
-                      }}>{t.emoji}</button>
+                      }}><IconoTipo t={t} tam={11} /></button>
                   );
                 })}
 
@@ -369,7 +417,7 @@ export default function Planos() {
                     width: 30, height: 30, borderRadius: '50%', border: '3px dashed #111827',
                     backgroundColor: tipoForm.color, opacity: 0.85, zIndex: 4,
                     display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14,
-                  }}>{tipoForm.emoji}</div>
+                  }}><IconoTipo t={tipoForm} tam={13} /></div>
                 )}
               </div>
               {cargando && <div style={{ position: 'absolute', top: 10, left: 12, fontSize: 12, color: '#6b7280' }}>Cargando puntos…</div>}
@@ -390,9 +438,11 @@ export default function Planos() {
 
                   <label style={etiqueta}>Tipo</label>
                   <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 12 }}>
-                    {TIPOS_PUNTO.map(t => (
+                    {todosTipos.map(t => (
                       <button key={t.id} onClick={() => setForm(f => ({ ...f, tipo: t.id }))}
-                        style={{ ...chip(form.tipo === t.id, t.color), fontSize: 12 }}>{t.emoji} {t.label}</button>
+                        style={{ ...chip(form.tipo === t.id, t.color), fontSize: 12 }}>
+                        <IconoTipo t={t} tam={12} color={form.tipo === t.id ? 'white' : t.color} /> {t.label}
+                      </button>
                     ))}
                   </div>
 
@@ -438,7 +488,8 @@ export default function Planos() {
                   </div>
                 </>
               ) : (
-                <FichaPunto p={abierto}
+                <FichaPunto p={abierto} t={tipoDe(abierto.tipo)}
+                  onAbrirFoto={url => setVentana({ foto: url })}
                   onEditar={() => setForm({ ...VACIO, ...abierto, controla: abierto.controla || '', observaciones: abierto.observaciones || '', revisado: abierto.revisado || '', fotos: abierto.fotos || [] })}
                   onMover={() => setModo('mover')}
                   onCerrar={() => setSel(null)}
@@ -468,11 +519,11 @@ export default function Planos() {
               </thead>
               <tbody>
                 {[...visibles].sort((a, b) => a.tipo.localeCompare(b.tipo) || a.nombre.localeCompare(b.nombre, 'es')).map(p => {
-                  const t = tipoPorId(p.tipo);
+                  const t = tipoDe(p.tipo);
                   return (
                     <tr key={p.id} onClick={() => { setSel(p.id); setForm(null); centrarEn(p); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
                       style={{ cursor: 'pointer', borderTop: '1px solid #f3f4f6' }}>
-                      <td style={celda}><span style={{ color: t.color, fontWeight: 700 }}>{t.emoji} {t.label}</span></td>
+                      <td style={celda}><span style={{ color: t.color, fontWeight: 700 }}><IconoTipo t={t} tam={13} color={t.color} /> {t.label}</span></td>
                       <td style={{ ...celda, fontWeight: 700 }}>{p.nombre}</td>
                       <td style={celda}>{p.controla || '—'}</td>
                       <td style={celda}>{p.revisado ? new Date(p.revisado + 'T12:00:00').toLocaleDateString('es-ES') : '—'}</td>
@@ -484,16 +535,27 @@ export default function Planos() {
           )}
         </div>
       </div>
+
+      {ventana === 'plano' && (
+        <NuevoPlano onCerrar={() => setVentana(null)}
+          onCreado={p => { setPlanosExtra(ps => [...ps, p]); setPlanoId(p.id); setSel(null); setForm(null); setVentana(null); }} />
+      )}
+      {ventana === 'tipos' && (
+        <GestorTipos tiposExtra={tiposExtra} usados={cuentaTodos} onCambio={setTiposExtra} onCerrar={() => setVentana(null)} />
+      )}
+      {fotoAbierta && (
+        <VisorFoto key={fotoAbierta.url} foto={fotoAbierta} color={tipoDe(abierto.tipo).color}
+          onGuardar={guardarMarcas} onCerrar={() => setVentana(null)} />
+      )}
     </div>
   );
 }
 
-function FichaPunto({ p, onEditar, onMover, onCerrar, confirmaBorrar, setConfirmaBorrar, onBorrar }) {
-  const t = tipoPorId(p.tipo);
+function FichaPunto({ p, t, onAbrirFoto, onEditar, onMover, onCerrar, confirmaBorrar, setConfirmaBorrar, onBorrar }) {
   return (
     <>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, marginBottom: 10 }}>
-        <div style={{ width: 38, height: 38, borderRadius: '50%', backgroundColor: t.color, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, flexShrink: 0 }}>{t.emoji}</div>
+        <div style={{ width: 38, height: 38, borderRadius: '50%', backgroundColor: t.color, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, flexShrink: 0 }}><IconoTipo t={t} tam={18} /></div>
         <div style={{ flex: 1 }}>
           <div style={{ fontSize: 16, fontWeight: 800, color: '#111827' }}>{p.nombre}</div>
           <div style={{ fontSize: 12, color: t.color, fontWeight: 700 }}>{t.label}</div>
@@ -508,9 +570,14 @@ function FichaPunto({ p, onEditar, onMover, onCerrar, confirmaBorrar, setConfirm
       {(p.fotos || []).length > 0 && (
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '4px 0 12px' }}>
           {p.fotos.map(f => (
-            <a key={f.url} href={enlaceDocumento(f.url)} target="_blank" rel="noreferrer">
+            <button key={f.url} onClick={() => onAbrirFoto(f.url)} title="Abrir la foto y marcar sus componentes"
+              style={{ position: 'relative', padding: 0, border: 'none', background: 'none', cursor: 'pointer' }}>
               <img src={enlaceDocumento(f.url)} alt={f.nombre} style={{ ...miniatura, width: 96, height: 96 }} />
-            </a>
+              <span style={{ position: 'absolute', bottom: 4, left: 4, right: 4, fontSize: 10.5, fontWeight: 700, color: 'white',
+                backgroundColor: 'rgba(15,23,42,0.7)', borderRadius: 5, padding: '1px 4px', textAlign: 'center' }}>
+                {f.marcas?.length ? `🔖 ${f.marcas.length} marca${f.marcas.length > 1 ? 's' : ''}` : '➕ marcar'}
+              </span>
+            </button>
           ))}
         </div>
       )}
