@@ -171,6 +171,17 @@ export default function PanelProfesor() {
       color: '#b91c1c', bg: '#fef2f2', border: '#fca5a5',
     },
     {
+      id: 'reservas',
+      emoji: '🏫',
+      titulo: 'Aulas Diversificadas y Materiales',
+      descripcion: 'Reserva aulas, salones, carros de Chromebooks y tablets o material de robótica',
+      href: '/reservas',
+      disponible: true,
+      // Abierto a todo el claustro y en tercer lugar (Luis Javier, 9 dic. 2026)
+      roles: ['todos'],
+      color: '#1d4ed8', bg: '#eff6ff', border: '#93c5fd',
+    },
+    {
       id: 'dld',
       emoji: '📄',
       titulo: 'Días Libre Disposición',
@@ -243,18 +254,6 @@ export default function PanelProfesor() {
       disponible: true,
       roles: ['todos'],
       color: '#c2410c', bg: '#fff7ed', border: '#fdba74',
-    },
-    {
-      id: 'reservas',
-      emoji: '🏫',
-      titulo: 'Aulas Diversificadas y Materiales',
-      descripcion: 'Reserva aulas, salones, carros de Chromebooks y tablets o material de robótica',
-      href: '/reservas',
-      disponible: true,
-      // En prueba: de momento solo la ve el equipo directivo. Para abrirla
-      // a todo el claustro, cambiar a ['todos'].
-      roles: ['director', 'secretario', 'jefe_estudios'],
-      color: '#1d4ed8', bg: '#eff6ff', border: '#93c5fd',
     },
     {
       id: 'mantenimiento',
