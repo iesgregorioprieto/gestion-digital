@@ -223,6 +223,18 @@ export default function PanelProfesor() {
       color: '#0e7490', bg: '#ecfeff', border: '#67e8f9',
     },
     {
+      id: 'salidas',
+      emoji: '🚪',
+      titulo: 'Salidas del centro',
+      descripcion: 'Marca cuándo sales un rato (compras de taller, visita a empresa…) y cuándo vuelves',
+      href: '/salidas',
+      disponible: true,
+      // En prueba: de momento solo la ve el equipo directivo. Para abrirla
+      // a todo el claustro, cambiar a ['todos'].
+      roles: ['director', 'secretario', 'jefe_estudios'],
+      color: '#0369a1', bg: '#f0f9ff', border: '#7dd3fc',
+    },
+    {
       id: 'eventos',
       emoji: '🗓️',
       titulo: 'Calendario',

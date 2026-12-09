@@ -111,6 +111,16 @@ export default function PanelGestion() {
       color: '#0e7490',
     },
     {
+      id: 'salidas',
+      emoji: '🚪',
+      titulo: 'Salidas del centro',
+      descripcion: 'Quién está fuera ahora y registro de salidas cortas del profesorado',
+      href: '/salidas?vista=direccion',
+      bg: '#f0f9ff',
+      border: '#7dd3fc',
+      color: '#0369a1',
+    },
+    {
       id: 'autorizaciones',
       emoji: '📋',
       titulo: 'Autorizaciones del Alumnado',
