@@ -41,7 +41,7 @@ export default function Inventario() {
         <div style={{ flex: 1 }}>
           <div style={{ fontWeight: 800, fontSize: 17 }}>Inventario</div>
           <div style={{ fontSize: 12, opacity: 0.85 }}>
-            {datos ? `${datos.departamento || (datos.directivo ? 'Equipo directivo' : (datos.aulas || []).join(' · '))} · Curso ${datos.curso}` : 'Revisión del material'}
+            {datos ? `${datos.departamento || (datos.directivo ? 'Equipo directivo' : (datos.aulas || []).join(' · '))} · Revisión ${datos.curso}` : 'Revisión del material'}
           </div>
         </div>
         {datos?.enPruebas && (

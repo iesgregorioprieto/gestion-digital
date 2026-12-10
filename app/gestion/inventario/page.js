@@ -8,13 +8,16 @@ import { ESTADOS, INCIDENCIAS, nombreHoja, dadoDeBaja, fechaAlta, fechaCorta, ho
 /**
  * INVENTARIO — Secretaría (y equipo directivo)
  *
- *   a) Resumen del centro: una fila por inventario, primero los que menos
- *      llevan revisado.
+ *   a) Dashboard: cifras del centro y una fila por inventario, primero los
+ *      que menos llevan revisado.
  *   b) Para tramitar: lo marcado ⚠ 🗑 ✘ ↪ este curso. Desde aquí se da de
  *      baja (🗑 ✘) o se traspasa (↪) a otro inventario.
  *   c) Ver o editar: la misma pantalla que el jefe, para cualquier
  *      inventario (también los 4 de Secretaría, sin departamento).
- *   d) Exportar: PDF del Libro de Inventario (cierre de diciembre) y CSV.
+ *   d) Exportar: PDF del Libro de Inventario y CSV, tal como está hoy.
+ *   e) Cierre y archivo: en diciembre se cierra la revisión del año (como
+ *      la contabilidad), se descarga el informe para la Delegación y se
+ *      abre sola la del año siguiente. Las cerradas quedan archivadas.
  *
  * Todo pasa por /api/inventario, que comprueba la sesión en cada acción.
  */
@@ -55,12 +58,13 @@ export default function GestionInventario() {
     setTimeout(() => setAviso(null), tipo === 'ok' ? 3000 : 6000);
   }
 
-  useEffect(() => {
-    leer('accion=inicio').then(d => d && setInicio(d)).catch(e => setError(e.message));
-  }, []);
+  function cargarInicio() {
+    return leer('accion=inicio').then(d => d && setInicio(d)).catch(e => setError(e.message));
+  }
+  useEffect(() => { cargarInicio(); }, []);
 
   async function cargarResumen() {
-    try { const d = await leer('accion=resumen'); d && setResumen(d.resumen); } catch (e) { avisar(e.message); }
+    try { const d = await leer('accion=resumen'); d && setResumen(d); } catch (e) { avisar(e.message); }
   }
   async function cargarTramitar() {
     try { const d = await leer('accion=tramitar'); d && setTramitar(d.bienes); } catch (e) { avisar(e.message); }
@@ -68,7 +72,7 @@ export default function GestionInventario() {
 
   useEffect(() => {
     if (!inicio) return;
-    if (vista === 'resumen') cargarResumen();
+    if (vista === 'resumen' || vista === 'cierre') cargarResumen();
     if (vista === 'tramitar') cargarTramitar();
   }, [vista, inicio]);
 
@@ -80,10 +84,11 @@ export default function GestionInventario() {
   }, [vista, inicio]);
 
   const pestañas = [
-    { id: 'resumen', label: '📊 Resumen del centro' },
+    { id: 'resumen', label: '📊 Dashboard' },
     { id: 'tramitar', label: '📝 Para tramitar' },
     { id: 'editar', label: '📦 Ver o editar' },
     { id: 'exportar', label: '🖨️ Exportar' },
+    { id: 'cierre', label: '🗄️ Cierre y archivo' },
   ];
 
   return (
@@ -91,7 +96,7 @@ export default function GestionInventario() {
       <div style={{ backgroundColor: COLOR, color: 'white', padding: '16px 24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <div style={{ fontSize: 20, fontWeight: 700 }}>📦 Inventario del centro</div>
-          <div style={{ fontSize: 13, opacity: 0.85 }}>IES Gregorio Prieto · Libro de Inventario{inicio ? ` · Curso ${inicio.curso}` : ''}</div>
+          <div style={{ fontSize: 13, opacity: 0.85 }}>IES Gregorio Prieto · Libro de Inventario{inicio ? ` · Revisión ${inicio.curso}` : ''}</div>
         </div>
         <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
           {inicio?.enPruebas && (
@@ -125,7 +130,7 @@ export default function GestionInventario() {
             </div>
 
             {vista === 'resumen' && (
-              <Resumen filas={resumen} onRecargar={cargarResumen}
+              <Resumen datos={resumen} onRecargar={cargarResumen}
                 onAbrir={inv => { setAbrir(inv); setVista('editar'); }} />
             )}
             {vista === 'tramitar' && (
@@ -141,6 +146,10 @@ export default function GestionInventario() {
             {vista === 'exportar' && (
               <Exportar inventarios={inicio.inventarios} curso={inicio.curso} avisar={avisar} />
             )}
+            {vista === 'cierre' && (
+              <Cierre datos={resumen} curso={inicio.curso} avisar={avisar}
+                onCerrada={async () => { await cargarInicio(); await cargarResumen(); }} />
+            )}
           </>
         )}
       </div>
@@ -151,8 +160,9 @@ export default function GestionInventario() {
 // ─────────────────────────────────────────────────────────────────────
 // a) RESUMEN
 // ─────────────────────────────────────────────────────────────────────
-function Resumen({ filas, onRecargar, onAbrir }) {
-  if (!filas) return <div style={{ textAlign: 'center', color: '#9ca3af', padding: 30 }}>⏳ Calculando…</div>;
+function Resumen({ datos, onRecargar, onAbrir }) {
+  if (!datos) return <div style={{ textAlign: 'center', color: '#9ca3af', padding: 30 }}>⏳ Calculando…</div>;
+  const filas = datos.resumen || [];
   // Sin bienes en uso (aula que empieza de cero): sin %, al final
   const pctDe = f => f.en_uso ? Math.round(f.revisados * 100 / f.en_uso) : null;
   const orden = [...filas].sort((a, b) => (pctDe(a) ?? 101) - (pctDe(b) ?? 101) || b.en_uso - a.en_uso);
@@ -160,6 +170,18 @@ function Resumen({ filas, onRecargar, onAbrir }) {
     for (const k of ['en_uso', 'revisados', 'correcto', 'averiado', 'baja', 'no_esta', 'traspasado']) t[k] += f[k];
     return t;
   }, { en_uso: 0, revisados: 0, correcto: 0, averiado: 0, baja: 0, no_esta: 0, traspasado: 0 });
+  const sum = k => filas.reduce((t, f) => t + (f[k] || 0), 0);
+  const pctCentro = total.en_uso ? Math.round(total.revisados * 100 / total.en_uso) : 0;
+  const completos = filas.filter(f => f.en_uso && f.revisados === f.en_uso).length;
+  const conBienes = filas.filter(f => f.en_uso).length;
+  const tiles = [
+    { t: '% revisado del centro', v: `${pctCentro} %`, c: pctCentro === 100 ? VERDE : COLOR, sub: `${total.revisados} de ${total.en_uso} bienes en uso` },
+    { t: 'Inventarios terminados', v: `${completos} / ${conBienes}`, c: '#1e40af', sub: 'al 100 %' },
+    { t: 'Pendientes de tramitar', v: sum('pendientes'), c: '#9a3412', sub: '🗑 ✘ ↪ sin dar de baja ni traspasar' },
+    { t: 'Averiados', v: total.averiado, c: '#854d0e', sub: '⚠ se pueden reparar' },
+    { t: `Altas en ${datos.anio}`, v: sum('altas'), c: VERDE, sub: 'bienes nuevos este año' },
+    { t: `Bajas en ${datos.anio}`, v: sum('bajas'), c: '#6b7280', sub: 'registradas este año' },
+  ];
 
   const Barra = ({ pct }) => (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 110 }}>
@@ -171,9 +193,19 @@ function Resumen({ filas, onRecargar, onAbrir }) {
   );
 
   return (
+    <div>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10, marginBottom: 12 }}>
+      {tiles.map(k => (
+        <div key={k.t} style={{ ...tarjeta, marginBottom: 0, padding: 14, borderTop: `4px solid ${k.c}` }}>
+          <div style={{ fontSize: 12, color: '#6b7280', fontWeight: 700 }}>{k.t}</div>
+          <div style={{ fontSize: 26, fontWeight: 800, color: k.c, margin: '4px 0 2px' }}>{k.v}</div>
+          <div style={{ fontSize: 11.5, color: '#9ca3af' }}>{k.sub}</div>
+        </div>
+      ))}
+    </div>
     <div style={tarjeta}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 10, flexWrap: 'wrap' }}>
-        <div style={{ fontSize: 13, color: '#6b7280' }}>Primero los que menos llevan revisado. Pulsa un inventario para abrirlo.</div>
+        <div style={{ fontSize: 13, color: '#6b7280' }}>Revisión <strong>{datos.curso}</strong> · primero los que menos llevan revisado. Pulsa un inventario para abrirlo.</div>
         <button onClick={onRecargar} style={mini}>🔄 Actualizar</button>
       </div>
       <div style={{ overflowX: 'auto' }}>
@@ -210,6 +242,120 @@ function Resumen({ filas, onRecargar, onAbrir }) {
             </tr>
           </tfoot>
         </table>
+      </div>
+    </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// e) CIERRE Y ARCHIVO
+// ─────────────────────────────────────────────────────────────────────
+function Cierre({ datos, curso, avisar, onCerrada }) {
+  const [seguro, setSeguro] = useState(false);
+  const [trabajando, setTrabajando] = useState('');
+
+  if (!datos) return <div style={{ textAlign: 'center', color: '#9ca3af', padding: 30 }}>⏳ Cargando…</div>;
+  const filas = datos.resumen || [];
+  const campanas = datos.campanas || [];
+  const abierta = campanas.find(c => c.abierta);
+  const cerradas = campanas.filter(c => !c.abierta);
+  const incompletos = filas.filter(f => f.en_uso && f.revisados < f.en_uso)
+    .map(f => ({ ...f, pct: Math.round(f.revisados * 100 / f.en_uso) }))
+    .sort((a, b) => a.pct - b.pct);
+  const siguiente = /^\d{4}$/.test(curso) ? String(Number(curso) + 1) : 'la siguiente';
+  const fecha = t => t ? new Date(t).toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid', day: 'numeric', month: 'long', year: 'numeric' }) : '';
+
+  async function archivo(c) {
+    const d = await leer(`accion=archivo&campana=${encodeURIComponent(c.nombre)}&inventario=*`);
+    return d?.bienes || [];
+  }
+  async function informe(c) {
+    setTrabajando(`pdf-${c.nombre}`);
+    try { await informeCierre(c, await archivo(c)); }
+    catch (e) { avisar(e.message); }
+    finally { setTrabajando(''); }
+  }
+  async function csv(c) {
+    setTrabajando(`csv-${c.nombre}`);
+    try { descargarCSV(await archivo(c), c.nombre, `inventario-revision-${nombreSeguro(c.nombre)}.csv`); }
+    catch (e) { avisar(e.message); }
+    finally { setTrabajando(''); }
+  }
+
+  async function cerrar() {
+    if (!seguro) return;
+    if (!confirm(`¿Cerrar la revisión ${curso}? Quedará archivada y ya no se podrá cambiar. Se abrirá la revisión ${siguiente}.`)) return;
+    setTrabajando('cerrar');
+    try {
+      const d = await post('cerrar', null, { nombre: curso });
+      avisar(`✅ Revisión ${d.cerrada} cerrada y archivada. Abierta la revisión ${d.abierta}. Descargando el informe…`, 'ok');
+      setSeguro(false);
+      await onCerrada();
+      // El informe para la Delegación, nada más cerrar
+      const r = await leer('accion=resumen');
+      const c = (r?.campanas || []).find(x => x.nombre === d.cerrada);
+      if (c) await informeCierre(c, await archivo(c));
+    } catch (e) { avisar(e.message); }
+    finally { setTrabajando(''); }
+  }
+
+  return (
+    <div style={{ maxWidth: 820, margin: '0 auto' }}>
+      <div style={tarjeta}>
+        <div style={{ fontSize: 16, fontWeight: 800, color: COLOR, marginBottom: 4 }}>📅 Revisión {curso} · abierta</div>
+        <div style={{ fontSize: 13, color: '#6b7280', marginBottom: 12 }}>
+          {abierta?.abierta_at ? `Abierta desde el ${fecha(abierta.abierta_at)}. ` : ''}
+          Se revisa por año natural, como la contabilidad: en diciembre se cierra para el informe a la Delegación y se abre sola la del año siguiente.
+          El inventario (altas, bajas y traspasos) sigue funcionando siempre.
+        </div>
+
+        {incompletos.length > 0 ? (
+          <div style={{ backgroundColor: '#fffbeb', border: '1.5px solid #fcd34d', borderRadius: 10, padding: 12, marginBottom: 12 }}>
+            <div style={{ fontWeight: 800, color: '#78350f', fontSize: 14, marginBottom: 6 }}>⚠️ {incompletos.length} inventarios sin terminar</div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {incompletos.map(f => (
+                <span key={f.inventario} style={{ fontSize: 12.5, backgroundColor: 'white', border: '1px solid #fde68a', borderRadius: 20, padding: '3px 10px', color: '#78350f' }}>
+                  {f.inventario} · <strong>{f.pct} %</strong>
+                </span>
+              ))}
+            </div>
+            <div style={{ fontSize: 12.5, color: '#78350f', marginTop: 8 }}>Si cierras ahora, lo que falte quedará archivado como «sin revisar».</div>
+          </div>
+        ) : (
+          <div style={{ backgroundColor: '#dcfce7', border: '1.5px solid #86efac', borderRadius: 10, padding: 12, marginBottom: 12, color: VERDE, fontWeight: 700, fontSize: 14 }}>
+            ✅ Todos los inventarios están revisados al 100 %.
+          </div>
+        )}
+
+        <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13.5, color: '#374151', marginBottom: 12, cursor: 'pointer' }}>
+          <input type="checkbox" checked={seguro} onChange={e => setSeguro(e.target.checked)} style={{ marginTop: 3 }} />
+          <span>Quiero cerrar la revisión {curso}: se guarda tal como está hoy, ya no se podrá cambiar y se abre la revisión {siguiente}.</span>
+        </label>
+        <button onClick={cerrar} disabled={!seguro || !!trabajando}
+          style={{ ...botonP, width: '100%', padding: 14, fontSize: 15, backgroundColor: seguro ? '#991b1b' : '#9ca3af', cursor: seguro ? 'pointer' : 'not-allowed' }}>
+          {trabajando === 'cerrar' ? '⏳ Cerrando…' : `🔒 Cerrar revisión ${curso} y abrir ${siguiente}`}
+        </button>
+        <div style={{ fontSize: 12, color: '#9ca3af', marginTop: 8 }}>Al cerrar se descarga el informe para la Delegación y queda en el archivo de abajo.</div>
+      </div>
+
+      <div style={tarjeta}>
+        <div style={{ fontSize: 16, fontWeight: 800, color: COLOR, marginBottom: 10 }}>🗄️ Revisiones archivadas</div>
+        {!cerradas.length && <div style={{ fontSize: 13.5, color: '#6b7280' }}>Todavía no se ha cerrado ninguna revisión.</div>}
+        {cerradas.map(c => (
+          <div key={c.nombre} style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', padding: '10px 0', borderTop: '1px solid #f3f4f6' }}>
+            <div style={{ flex: '1 1 220px' }}>
+              <div style={{ fontWeight: 800, fontSize: 15 }}>Revisión {c.nombre}</div>
+              <div style={{ fontSize: 12.5, color: '#6b7280' }}>Cerrada el {fecha(c.cerrada_at)}{c.cerrada_por_nombre ? ` por ${c.cerrada_por_nombre}` : ''}</div>
+            </div>
+            <button onClick={() => informe(c)} disabled={!!trabajando} style={botonP}>
+              {trabajando === `pdf-${c.nombre}` ? '⏳ Generando…' : '📄 Informe para la Delegación'}
+            </button>
+            <button onClick={() => csv(c)} disabled={!!trabajando} style={{ ...botonP, backgroundColor: VERDE }}>
+              {trabajando === `csv-${c.nombre}` ? '⏳…' : '📊 CSV'}
+            </button>
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -365,6 +511,165 @@ const revisionTexto = b => {
   if (!r || !ESTADOS[r.estado]) return 'Sin revisar';
   return r.estado === 'traspasado' && r.destino ? `Traspasado: ${r.destino}` : ESTADOS[r.estado].corto;
 };
+const nombreSeguro = t => String(t).replace(/[^\p{L}\p{N}]+/gu, '-');
+
+/** Descarga un CSV (punto y coma y BOM: Excel en español lo abre bien) */
+function descargarCSV(bienes, curso, nombre) {
+  const cab = ['Inventario', 'Departamento', 'Hoja', 'Nº orden', 'Denominación', 'Dependencia', 'Cantidad', 'Fecha alta',
+    'Fecha baja', 'Motivo de la baja', 'Cantidad de baja', 'Unidades que quedan', `Revisión ${curso}`, 'Observaciones'];
+  const esc = v => { const s = String(v ?? ''); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const lineas = [cab, ...bienes.map(b => [
+    b.inventario, b.departamento || 'Secretaría', `${b.hoja}. ${nombreHoja(b.hoja)}`, b.orden, unaLinea(b.denominacion), unaLinea(b.dependencia),
+    b.cantidad, fechaAlta(b), fechaCorta(b.fecha_baja), b.motivo_baja, b.cantidad_baja || 0, b.quedan, revisionTexto(b), b.observaciones,
+  ])].map(f => f.map(esc).join(';'));
+  const blob = new Blob(['﻿' + lineas.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = nombre; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/**
+ * Añade al PDF el Libro de Inventario: una sección por inventario y hoja.
+ * titulos: nº de página → texto de cabecera (se rellena aquí).
+ */
+function libroEnPDF(doc, autoTable, bienes, curso, titulos, empezarEnPaginaNueva) {
+  const alto = doc.internal.pageSize.getHeight();
+  const porInv = {};
+  for (const b of bienes) (porInv[b.inventario] ||= []).push(b);
+  const nombres = Object.keys(porInv).sort((a, b) => a.localeCompare(b, 'es'));
+  nombres.forEach((nombre, i) => {
+    if (i > 0 || empezarEnPaginaNueva) doc.addPage();
+    const cab = `Inventario de ${nombre} · Revisión ${curso}`;
+    let y = 24;
+    for (const h of HOJAS) {
+      const deHoja = porInv[nombre].filter(b => b.hoja === h.n).sort((a, b) => a.orden - b.orden);
+      if (!deHoja.length) continue;
+      if (y > alto - 40) { doc.addPage(); y = 24; }
+      titulos[doc.getCurrentPageInfo().pageNumber] = cab;
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(124, 45, 18);
+      doc.text(`Hoja ${h.n} · ${h.label}`, 10, y);
+      autoTable(doc, {
+        startY: y + 2,
+        margin: { left: 10, right: 10, top: 22, bottom: 20 },
+        head: [['Nº orden', 'Denominación', 'Dependencia', 'Cantidad', 'Fecha alta', 'Fecha baja', 'Motivo de la baja', 'Cant. baja', 'Quedan', `Revisión ${curso}`]],
+        body: deHoja.map(b => [
+          b.orden, unaLinea(b.denominacion), unaLinea(b.dependencia), b.cantidad ?? '', fechaAlta(b),
+          fechaCorta(b.fecha_baja), b.motivo_baja || '', b.cantidad_baja || '', b.quedan ?? '', revisionTexto(b),
+        ]),
+        styles: { fontSize: 7.5, cellPadding: 1.4, overflow: 'linebreak', valign: 'top' },
+        headStyles: { fillColor: [124, 45, 18], textColor: 255, fontSize: 7.5 },
+        alternateRowStyles: { fillColor: [255, 247, 237] },
+        columnStyles: {
+          0: { cellWidth: 14, halign: 'right' }, 1: { cellWidth: 82 }, 2: { cellWidth: 34 }, 3: { cellWidth: 15, halign: 'right' },
+          4: { cellWidth: 18 }, 5: { cellWidth: 18 }, 6: { cellWidth: 40 }, 7: { cellWidth: 14, halign: 'right' },
+          8: { cellWidth: 14, halign: 'right' }, 9: { cellWidth: 28 },
+        },
+        didDrawPage: () => { titulos[doc.getCurrentPageInfo().pageNumber] = cab; },
+      });
+      y = doc.lastAutoTable.finalY + 10;
+    }
+  });
+}
+
+/** Cabecera y pie en todas las páginas */
+function cabecerasYPies(doc, titulos, pieFirma = true) {
+  const ancho = doc.internal.pageSize.getWidth();
+  const alto = doc.internal.pageSize.getHeight();
+  const total = doc.getNumberOfPages();
+  for (let p = 1; p <= total; p++) {
+    doc.setPage(p);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(40, 40, 40);
+    doc.text(`IES Gregorio Prieto · Valdepeñas · ${titulos[p] || ''}`, 10, 13);
+    doc.setDrawColor(124, 45, 18); doc.setLineWidth(0.4); doc.line(10, 16, ancho - 10, 16);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(90, 90, 90);
+    if (pieFirma) doc.text('Revisado por: ______________________________     Fecha: ______________', 10, alto - 8);
+    doc.text(`Página ${p} de ${total}`, ancho - 10, alto - 8, { align: 'right' });
+  }
+}
+
+async function nuevoPDF() {
+  const { jsPDF } = await import('jspdf');
+  const { default: autoTable } = await import('jspdf-autotable');
+  return { doc: new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' }), autoTable };
+}
+
+/**
+ * INFORME DE CIERRE para la Delegación: resumen por inventario, altas y
+ * bajas del año, y el Libro completo con la columna de esa revisión.
+ */
+async function informeCierre(campana, bienes) {
+  const { doc, autoTable } = await nuevoPDF();
+  const anio = /^\d{4}$/.test(campana.nombre) ? campana.nombre : '';
+  const titulos = {};
+  const cab = `Informe de inventario · Revisión ${campana.nombre}`;
+  const cierre = campana.cerrada_at ? new Date(campana.cerrada_at).toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid' }) : '';
+
+  // 1. Portada y resumen
+  titulos[1] = cab;
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(17); doc.setTextColor(124, 45, 18);
+  doc.text(`Inventario del centro · Revisión ${campana.nombre}`, 10, 30);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.setTextColor(40, 40, 40);
+  doc.text(`Cerrada el ${cierre}${campana.cerrada_por_nombre ? ` por ${campana.cerrada_por_nombre}` : ''}.`, 10, 38);
+  const enUso = bienes.filter(b => !dadoDeBaja(b));
+  const revisados = enUso.filter(b => b.revision && ESTADOS[b.revision.estado]);
+  const altas = anio ? bienes.filter(b => String(b.fecha_alta || '').startsWith(anio)) : [];
+  const bajas = anio ? bienes.filter(b => String(b.fecha_baja || '').startsWith(anio)) : [];
+  doc.text(`Bienes en uso: ${enUso.length} · Revisados: ${revisados.length} (${enUso.length ? Math.round(revisados.length * 100 / enUso.length) : 0} %)` +
+    (anio ? ` · Altas en ${anio}: ${altas.length} · Bajas en ${anio}: ${bajas.length}` : ''), 10, 45);
+
+  const porInv = {};
+  for (const b of bienes) (porInv[b.inventario] ||= []).push(b);
+  const filas = Object.keys(porInv).sort((a, b) => a.localeCompare(b, 'es')).map(nombre => {
+    const lista = porInv[nombre];
+    const uso = lista.filter(b => !dadoDeBaja(b));
+    const cuenta = k => uso.filter(b => b.revision?.estado === k).length;
+    const rev = uso.filter(b => b.revision && ESTADOS[b.revision.estado]).length;
+    return [nombre, lista[0].departamento || 'Secretaría', uso.length, rev,
+      cuenta('correcto'), cuenta('averiado'), cuenta('baja'), cuenta('no_esta'), cuenta('traspasado'),
+      uso.length ? `${Math.round(rev * 100 / uso.length)} %` : '-',
+      anio ? lista.filter(b => String(b.fecha_alta || '').startsWith(anio)).length : '',
+      anio ? lista.filter(b => String(b.fecha_baja || '').startsWith(anio)).length : ''];
+  });
+  autoTable(doc, {
+    startY: 52, margin: { left: 10, right: 10, top: 22, bottom: 20 },
+    head: [['Inventario', 'Departamento', 'En uso', 'Revisados', 'Correcto', 'Averiado', 'Para baja', 'No está', 'Traspasado', '% revisado', 'Altas', 'Bajas']],
+    body: filas,
+    styles: { fontSize: 8.5, cellPadding: 1.6 },
+    headStyles: { fillColor: [124, 45, 18], textColor: 255 },
+    columnStyles: Object.fromEntries([2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(i => [i, { halign: 'right' }])),
+    didDrawPage: () => { titulos[doc.getCurrentPageInfo().pageNumber] = cab; },
+  });
+
+  // 2. Altas del año
+  const tablaSimple = (titulo, head, body, anchos) => {
+    doc.addPage();
+    titulos[doc.getCurrentPageInfo().pageNumber] = cab;
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(124, 45, 18);
+    doc.text(titulo, 10, 26);
+    autoTable(doc, {
+      startY: 30, margin: { left: 10, right: 10, top: 22, bottom: 20 },
+      head: [head], body: body.length ? body : [[{ content: 'Ninguna', colSpan: head.length }]],
+      styles: { fontSize: 8, cellPadding: 1.4, overflow: 'linebreak' },
+      headStyles: { fillColor: [124, 45, 18], textColor: 255 },
+      columnStyles: anchos,
+      didDrawPage: () => { titulos[doc.getCurrentPageInfo().pageNumber] = cab; },
+    });
+  };
+  if (anio) {
+    const orden = (a, b) => a.inventario.localeCompare(b.inventario, 'es') || a.hoja - b.hoja || a.orden - b.orden;
+    tablaSimple(`Altas en ${anio}`, ['Inventario', 'Hoja', 'Nº', 'Denominación', 'Dependencia', 'Cantidad', 'Fecha alta'],
+      [...altas].sort(orden).map(b => [b.inventario, nombreHoja(b.hoja), b.orden, unaLinea(b.denominacion), unaLinea(b.dependencia), b.cantidad, fechaAlta(b)]),
+      { 0: { cellWidth: 40 }, 1: { cellWidth: 34 }, 2: { cellWidth: 12, halign: 'right' }, 3: { cellWidth: 110 }, 4: { cellWidth: 40 }, 5: { cellWidth: 16, halign: 'right' }, 6: { cellWidth: 25 } });
+    tablaSimple(`Bajas en ${anio}`, ['Inventario', 'Hoja', 'Nº', 'Denominación', 'Fecha baja', 'Motivo', 'Cant. baja', 'Quedan'],
+      [...bajas].sort(orden).map(b => [b.inventario, nombreHoja(b.hoja), b.orden, unaLinea(b.denominacion), fechaCorta(b.fecha_baja), b.motivo_baja || '', b.cantidad_baja || '', b.quedan ?? '']),
+      { 0: { cellWidth: 36 }, 1: { cellWidth: 30 }, 2: { cellWidth: 12, halign: 'right' }, 3: { cellWidth: 85 }, 4: { cellWidth: 20 }, 5: { cellWidth: 60 }, 6: { cellWidth: 17, halign: 'right' }, 7: { cellWidth: 17, halign: 'right' } });
+  }
+
+  // 3. El Libro completo con la columna de esta revisión
+  libroEnPDF(doc, autoTable, bienes, campana.nombre, titulos, true);
+  cabecerasYPies(doc, titulos);
+  doc.save(`informe-inventario-revision-${nombreSeguro(campana.nombre)}.pdf`);
+}
 
 function Exportar({ inventarios, curso, avisar }) {
   const [inv, setInv] = useState(inventarios[0]?.inventario || '*');
@@ -374,68 +679,17 @@ function Exportar({ inventarios, curso, avisar }) {
     const d = await leer(`accion=exportar&inventario=${encodeURIComponent(inv)}`);
     return d?.bienes || [];
   }
-  const nombreArchivo = ext => `inventario-${inv === '*' ? 'centro' : inv.replace(/[^\p{L}\p{N}]+/gu, '-')}-${hoyMadrid()}.${ext}`;
+  const nombreArchivo = ext => `inventario-${inv === '*' ? 'centro' : nombreSeguro(inv)}-${hoyMadrid()}.${ext}`;
 
   async function pdf() {
     setTrabajando('pdf');
     try {
       const bienes = await datos();
       if (!bienes.length) return avisar('Ese inventario no tiene bienes.');
-      const { jsPDF } = await import('jspdf');
-      const { default: autoTable } = await import('jspdf-autotable');
-      const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-      const ancho = doc.internal.pageSize.getWidth();
-      const alto = doc.internal.pageSize.getHeight();
-      const invDePagina = {};   // nº de página → inventario (para la cabecera)
-
-      const porInv = {};
-      for (const b of bienes) (porInv[b.inventario] ||= []).push(b);
-      const nombres = Object.keys(porInv).sort((a, b) => a.localeCompare(b, 'es'));
-
-      nombres.forEach((nombre, i) => {
-        if (i > 0) doc.addPage();
-        let y = 24;
-        const filas = porInv[nombre];
-        for (const h of HOJAS) {
-          const deHoja = filas.filter(b => b.hoja === h.n).sort((a, b) => a.orden - b.orden);
-          if (!deHoja.length) continue;
-          if (y > alto - 40) { doc.addPage(); y = 24; }
-          invDePagina[doc.getCurrentPageInfo().pageNumber] = nombre;
-          doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(124, 45, 18);
-          doc.text(`Hoja ${h.n} · ${h.label}`, 10, y);
-          autoTable(doc, {
-            startY: y + 2,
-            margin: { left: 10, right: 10, top: 22, bottom: 20 },
-            head: [['Nº orden', 'Denominación', 'Dependencia', 'Cantidad', 'Fecha alta', 'Fecha baja', 'Motivo de la baja', 'Cant. baja', 'Quedan', `Revisión ${curso}`]],
-            body: deHoja.map(b => [
-              b.orden, unaLinea(b.denominacion), unaLinea(b.dependencia), b.cantidad ?? '', fechaAlta(b),
-              fechaCorta(b.fecha_baja), b.motivo_baja || '', b.cantidad_baja || '', b.quedan ?? '', revisionTexto(b),
-            ]),
-            styles: { fontSize: 7.5, cellPadding: 1.4, overflow: 'linebreak', valign: 'top' },
-            headStyles: { fillColor: [124, 45, 18], textColor: 255, fontSize: 7.5 },
-            alternateRowStyles: { fillColor: [255, 247, 237] },
-            columnStyles: {
-              0: { cellWidth: 14, halign: 'right' }, 1: { cellWidth: 82 }, 2: { cellWidth: 34 }, 3: { cellWidth: 15, halign: 'right' },
-              4: { cellWidth: 18 }, 5: { cellWidth: 18 }, 6: { cellWidth: 40 }, 7: { cellWidth: 14, halign: 'right' },
-              8: { cellWidth: 14, halign: 'right' }, 9: { cellWidth: 28 },
-            },
-            didDrawPage: () => { invDePagina[doc.getCurrentPageInfo().pageNumber] = nombre; },
-          });
-          y = doc.lastAutoTable.finalY + 10;
-        }
-      });
-
-      // Cabecera y pie en todas las páginas
-      const total = doc.getNumberOfPages();
-      for (let p = 1; p <= total; p++) {
-        doc.setPage(p);
-        doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(40, 40, 40);
-        doc.text(`IES Gregorio Prieto · Valdepeñas · Inventario de ${invDePagina[p] || ''} · Curso ${curso}`, 10, 13);
-        doc.setDrawColor(124, 45, 18); doc.setLineWidth(0.4); doc.line(10, 16, ancho - 10, 16);
-        doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(90, 90, 90);
-        doc.text('Revisado por: ______________________________     Fecha: ______________', 10, alto - 8);
-        doc.text(`Página ${p} de ${total}`, ancho - 10, alto - 8, { align: 'right' });
-      }
+      const { doc, autoTable } = await nuevoPDF();
+      const titulos = {};
+      libroEnPDF(doc, autoTable, bienes, curso, titulos, false);
+      cabecerasYPies(doc, titulos);
       doc.save(nombreArchivo('pdf'));
     } catch (e) { avisar(e.message); }
     finally { setTrabajando(''); }
@@ -446,18 +700,7 @@ function Exportar({ inventarios, curso, avisar }) {
     try {
       const bienes = await datos();
       if (!bienes.length) return avisar('Ese inventario no tiene bienes.');
-      const cab = ['Inventario', 'Departamento', 'Hoja', 'Nº orden', 'Denominación', 'Dependencia', 'Cantidad', 'Fecha alta',
-        'Fecha baja', 'Motivo de la baja', 'Cantidad de baja', 'Unidades que quedan', `Revisión ${curso}`, 'Observaciones'];
-      const esc = v => { const s = String(v ?? ''); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-      const lineas = [cab, ...bienes.map(b => [
-        b.inventario, b.departamento || 'Secretaría', `${b.hoja}. ${nombreHoja(b.hoja)}`, b.orden, unaLinea(b.denominacion), unaLinea(b.dependencia),
-        b.cantidad, fechaAlta(b), fechaCorta(b.fecha_baja), b.motivo_baja, b.cantidad_baja || 0, b.quedan, revisionTexto(b), b.observaciones,
-      ])].map(f => f.map(esc).join(';'));
-      // BOM para que Excel lea bien las tildes; punto y coma como separador (Excel en español)
-      const blob = new Blob(['﻿' + lineas.join('\r\n')], { type: 'text/csv;charset=utf-8' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob); a.download = nombreArchivo('csv'); a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      descargarCSV(bienes, curso, nombreArchivo('csv'));
     } catch (e) { avisar(e.message); }
     finally { setTrabajando(''); }
   }
@@ -466,7 +709,7 @@ function Exportar({ inventarios, curso, avisar }) {
     <div style={{ ...tarjeta, maxWidth: 620, margin: '0 auto' }}>
       <div style={{ fontSize: 16, fontWeight: 800, color: COLOR, marginBottom: 6 }}>🖨️ Libro de Inventario</div>
       <div style={{ fontSize: 13, color: '#6b7280', marginBottom: 14 }}>
-        PDF horizontal con una sección por hoja, para el cierre del ejercicio en diciembre. El CSV abre en Excel con todos los datos.
+        El Libro tal como está hoy: PDF horizontal con una sección por hoja. El CSV abre en Excel con todos los datos. El informe de cierre para la Delegación está en «Cierre y archivo».
       </div>
       <Etiqueta>Inventario</Etiqueta>
       <select value={inv} onChange={e => setInv(e.target.value)} style={{ ...input, marginBottom: 16 }}>

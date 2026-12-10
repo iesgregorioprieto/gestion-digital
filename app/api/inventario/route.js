@@ -1,7 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { verificarSesion, esDirectivo, COOKIE } from '@/lib/sesion';
 import { claveServidor } from '@/lib/claveServidor';
-import { getCursoActual } from '@/lib/curso';
 import {
   INVENTARIO_ABIERTO, entraEnPruebas, ESTADOS, INCIDENCIAS, hojasDe, hoyMadrid, cantidadValida, INVENTARIO_RECURSO, esInventarioDeAula,
 } from '@/lib/inventario';
@@ -26,12 +25,20 @@ export const dynamic = 'force-dynamic';
  * el navegador no decide nada. Las tablas están cerradas a la clave
  * pública: todo pasa por esta ruta con la clave de servicio.
  *
+ * REVISIÓN POR AÑO NATURAL (como la contabilidad): hay una revisión abierta
+ * («2026») en inventario_campanas. Todas las marcas van a ella. En diciembre
+ * Secretaría la cierra (función SQL inventario_cerrar): se guarda la foto
+ * del inventario en inventario_archivo y se abre sola la siguiente («2027»).
+ * La columna «curso» de inventario_revisiones guarda el nombre de la revisión.
+ *
  * Mientras INVENTARIO_ABIERTO (lib/inventario.js) sea false, solo entra
  * el secretario.
  */
 
 const BIENES = 'inventario_bienes';
 const REVISIONES = 'inventario_revisiones';
+const CAMPANAS = 'inventario_campanas';
+const ARCHIVO = 'inventario_archivo';
 const TROZO = 1000;
 
 function supa() {
@@ -57,6 +64,9 @@ const texto = (v, max = 500) => String(v ?? '').trim().slice(0, max);
 /** Mensaje claro si aún no se han ejecutado los SQL del inventario */
 function errorBD(error) {
   const msg = error?.message || String(error || '');
+  if (/inventario_campanas|inventario_archivo|inventario_cerrar/i.test(msg) && /does not exist|no existe|Could not find|schema cache/i.test(msg)) {
+    return Response.json({ error: 'Falta ejecutar en Supabase supabase/inventario_revisiones_anuales.sql (revisiones por año).' }, { status: 500 });
+  }
   if (/does not exist|no existe|Could not find the table|schema cache/i.test(msg) && /inventario_/i.test(msg)) {
     return Response.json({ error: 'Faltan las tablas del inventario: ejecuta en Supabase inventario_01_tablas.sql y los cuatro de datos.' }, { status: 500 });
   }
@@ -73,6 +83,22 @@ async function todas(construir) {
     if (!data || data.length < TROZO) break;
   }
   return filas;
+}
+
+/** La revisión abierta («2026») */
+async function revisionAbierta(sb) {
+  const { data, error } = await sb.from(CAMPANAS).select('nombre').eq('abierta', true);
+  if (error) throw error;
+  if (!data?.length) throw new Error('No hay ninguna revisión de inventario abierta.');
+  return data[0].nombre;
+}
+
+/** La última revisión cerrada (para enseñar cómo quedó cada bien), o null */
+async function revisionAnterior(sb) {
+  const { data, error } = await sb.from(CAMPANAS).select('nombre')
+    .eq('abierta', false).order('cerrada_at', { ascending: false }).limit(1);
+  if (error) throw error;
+  return data?.[0]?.nombre || null;
 }
 
 /** Revisiones del curso de esos bienes, en tandas para no alargar la URL */
@@ -126,7 +152,7 @@ const puedeConBien = (p, bien) => p.directivo
 
 /** Inventarios que existen, con su departamento y cuántos bienes tienen */
 async function listaInventarios(sb) {
-  const filas = await todas(() => sb.from(BIENES).select('id, inventario, departamento, quedan').order('id'));
+  const filas = await todas(() => sb.from(BIENES).select('id, inventario, departamento, quedan, fecha_alta, fecha_baja').order('id'));
   const mapa = new Map();
   for (const b of filas) {
     const inv = mapa.get(b.inventario) || { inventario: b.inventario, departamento: b.departamento, total: 0, en_uso: 0 };
@@ -179,7 +205,7 @@ export async function GET(request) {
 
     const params = new URL(request.url).searchParams;
     const accion = params.get('accion') || 'inicio';
-    const curso = await getCursoActual();
+    const curso = await revisionAbierta(sb);
 
     if (accion === 'inicio') {
       return Response.json({
@@ -207,10 +233,14 @@ export async function GET(request) {
           || (!bienes.length && inventario !== p.departamento);
         if (ajeno) return Response.json({ error: 'Ese inventario no es de tu departamento' }, { status: 403 });
       }
-      const revs = await revisionesDe(sb, bienes.map(b => b.id), curso);
+      const ids = bienes.map(b => b.id);
+      const revs = await revisionesDe(sb, ids, curso);
       const porBien = Object.fromEntries(revs.map(r => [r.bien_id, r]));
-      bienes = bienes.map(b => ({ ...b, revision: porBien[b.id] || null }));
-      return Response.json({ curso, inventario, bienes });
+      // Cómo quedó cada bien en la revisión anterior, para ir más rápido
+      const anterior = await revisionAnterior(sb);
+      const previas = anterior ? Object.fromEntries((await revisionesDe(sb, ids, anterior)).map(r => [r.bien_id, r.estado])) : {};
+      bienes = bienes.map(b => ({ ...b, revision: porBien[b.id] || null, anterior: previas[b.id] || null }));
+      return Response.json({ curso, anterior, inventario, bienes });
     }
 
     // ── Lo que sigue es de Secretaría / equipo directivo ──
@@ -223,15 +253,40 @@ export async function GET(request) {
       const res = Object.fromEntries(inventarios.map(i => [i.inventario, {
         inventario: i.inventario, departamento: i.departamento, en_uso: 0, revisados: 0,
         correcto: 0, averiado: 0, baja: 0, no_esta: 0, traspasado: 0,
+        pendientes: 0, altas: 0, bajas: 0,
       }]));
+      // Año de la revisión: altas y bajas registradas ese año
+      const anio = /^\d{4}$/.test(curso) ? curso : String(new Date().getFullYear());
       for (const b of filas) {
-        if (Number(b.quedan) <= 0) continue;
         const r = res[b.inventario];
+        if (String(b.fecha_alta || '').startsWith(anio)) r.altas++;
+        if (String(b.fecha_baja || '').startsWith(anio)) r.bajas++;
+        if (Number(b.quedan) <= 0) continue;
         r.en_uso++;
         const e = estadoDe[b.id];
         if (e && ESTADOS[e]) { r.revisados++; r[e]++; }
+        if (e && INCIDENCIAS.includes(e) && e !== 'averiado') r.pendientes++;   // 🗑 ✘ ↪ sin tramitar
       }
-      return Response.json({ curso, resumen: Object.values(res) });
+      const { data: campanas, error: ec } = await sb.from(CAMPANAS).select('*').order('nombre', { ascending: false });
+      if (ec) throw ec;
+      return Response.json({ curso, anio, resumen: Object.values(res), campanas: campanas || [] });
+    }
+
+    // Foto archivada de una revisión cerrada (para el informe y el CSV)
+    if (accion === 'archivo') {
+      const campana = texto(params.get('campana'), 20);
+      const inventario = texto(params.get('inventario'), 200);
+      const { data: c, error: ec } = await sb.from(CAMPANAS).select('*').eq('nombre', campana).eq('abierta', false);
+      if (ec) throw ec;
+      if (!c?.length) return Response.json({ error: 'Esa revisión no está cerrada' }, { status: 400 });
+      const filas = await todas(() => {
+        let q = sb.from(ARCHIVO).select('*').eq('campana', campana);
+        if (inventario && inventario !== '*') q = q.eq('inventario', inventario);
+        return q.order('inventario').order('hoja').order('orden').order('id');
+      });
+      // Mismo formato que «exportar»: la revisión dentro de cada bien
+      const bienes = filas.map(f => ({ ...f, id: f.bien_id ?? f.id, revision: f.estado ? { estado: f.estado, destino: f.destino } : null }));
+      return Response.json({ campana: c[0], bienes });
     }
 
     if (accion === 'tramitar') {
@@ -284,8 +339,22 @@ export async function POST(request) {
     if (p.error) return Response.json({ error: p.error }, { status: p.status });
 
     const { accion, bien_id, datos = {} } = await request.json();
-    const curso = await getCursoActual();
+    const curso = await revisionAbierta(sb);
     const hoy = hoyMadrid();
+
+    // ─── Cerrar la revisión del año (Secretaría, en diciembre) ───
+    // Guarda la foto, la deja cerrada y abre la siguiente. Todo o nada.
+    if (accion === 'cerrar') {
+      if (!p.directivo) return Response.json({ error: 'La revisión la cierra Secretaría' }, { status: 403 });
+      if (String(datos.nombre || '') !== curso) {
+        return Response.json({ error: `La revisión abierta es la ${curso}. Recarga la página.` }, { status: 409 });
+      }
+      const { data, error } = await sb.rpc('inventario_cerrar', {
+        p_nombre: curso, p_profesor: sesion.id, p_profesor_nombre: nombreDe(p.yo) || null,
+      });
+      if (error) throw error;
+      return Response.json({ ok: true, cerrada: curso, abierta: data });
+    }
 
     // ─── Alta de un bien nuevo ───
     if (accion === 'alta') {

@@ -52,6 +52,7 @@ export default function InventarioRevision({ inventarios = [], curso = '', direc
   const [traspaso, setTraspaso] = useState({});         // bien_id → texto «¿Adónde?» (abierto)
   const [editDep, setEditDep] = useState({});           // bien_id → texto de dependencia (editando)
   const [alta, setAlta] = useState(null);               // formulario de alta abierto
+  const [anterior, setAnterior] = useState(null);       // nombre de la revisión cerrada anterior
 
   useEffect(() => { if (inicial) setInventario(inicial); }, [inicial]);
   useEffect(() => { if (inventario) cargar(inventario); }, [inventario]);
@@ -68,6 +69,7 @@ export default function InventarioRevision({ inventarios = [], curso = '', direc
       const d = await r.json();
       if (!r.ok || d.error) throw new Error(d.error || 'No se ha podido cargar');
       setBienes(d.bienes || []);
+      setAnterior(d.anterior || null);
       const conBienes = [...new Set((d.bienes || []).map(b => b.hoja))].sort((a, b) => a - b);
       setHoja(h => (h && conBienes.includes(h)) ? h : (conBienes[0] || null));
       setTraspaso({}); setEditDep({});
@@ -198,7 +200,7 @@ export default function InventarioRevision({ inventarios = [], curso = '', direc
           <div style={{ fontSize: 17, fontWeight: 800, color: COLOR, marginBottom: 4 }}>📦 {inventario}</div>
         )}
         <div style={{ fontSize: 13, color: '#6b7280', marginBottom: 10 }}>
-          {actual?.departamento || (directivo ? 'Secretaría' : '')} · Revisión del curso <strong>{curso}</strong>
+          {actual?.departamento || (directivo ? 'Secretaría' : '')} · Revisión <strong>{curso}</strong>
         </div>
         <div style={{ fontSize: 14, fontWeight: 700, color: '#374151', marginBottom: 6 }}>
           {revisados} de {enUso.length} revisados · {pct} %
@@ -304,6 +306,11 @@ export default function InventarioRevision({ inventarios = [], curso = '', direc
                           </div>
                         )}
                         {b.observaciones && !baja && <div style={{ fontSize: 12, color: '#6b7280', marginTop: 3 }}>📝 {b.observaciones}</div>}
+                        {!baja && anterior && (
+                          <div style={{ fontSize: 11.5, color: '#9ca3af', marginTop: 3 }}>
+                            Revisión {anterior}: {b.anterior && ESTADOS[b.anterior] ? `${ESTADOS[b.anterior].emoji} ${ESTADOS[b.anterior].corto}` : 'sin revisar'}
+                          </div>
+                        )}
                         {b.revision?.estado === 'traspasado' && b.revision.destino && !abiertoTr && (
                           <div style={{ fontSize: 12.5, color: ESTADOS.traspasado.color, fontWeight: 700, marginTop: 3 }}>↪ {b.revision.destino}</div>
                         )}
