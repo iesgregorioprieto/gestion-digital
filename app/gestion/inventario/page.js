@@ -100,7 +100,7 @@ export default function GestionInventario() {
         </div>
         <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
           {inicio?.enPruebas && (
-            <span style={{ fontSize: 11.5, fontWeight: 800, backgroundColor: '#fde68a', color: '#78350f', padding: '3px 10px', borderRadius: 20 }}>🔒 En pruebas · solo lo ves tú</span>
+            <span style={{ fontSize: 11.5, fontWeight: 800, backgroundColor: '#fde68a', color: '#78350f', padding: '3px 10px', borderRadius: 20 }}>🔒 En pruebas · solo equipo directivo</span>
           )}
           <a href="/gestion" style={{ color: 'white', textDecoration: 'none', fontSize: 14 }}>← Gestión</a>
         </div>

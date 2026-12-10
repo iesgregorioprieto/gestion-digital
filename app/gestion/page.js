@@ -171,7 +171,7 @@ export default function PanelGestion() {
       border: '#e9d5ff',
       color: '#7e22ce',
     },
-    // En pruebas: solo lo ve el secretario hasta que se abra (lib/inventario.js)
+    // En pruebas: solo lo ve el equipo directivo hasta que se abra (lib/inventario.js)
     (INVENTARIO_ABIERTO || entraEnPruebas(rolUsuario)) && {
       id: 'inventario',
       emoji: '📦',
