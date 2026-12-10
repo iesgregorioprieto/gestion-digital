@@ -4,6 +4,7 @@ export const dynamic = 'force-dynamic';
 import { useState, useEffect } from 'react';
 import { getSupabase } from '@/lib/supabase';
 import Buscador from '@/components/Buscador';
+import { INVENTARIO_ABIERTO, entraEnPruebas } from '@/lib/inventario';
 const azul = '#1a3a6b';
 const verde = '#1e6b2e';
 
@@ -170,6 +171,18 @@ export default function PanelGestion() {
       border: '#e9d5ff',
       color: '#7e22ce',
     },
+    // En pruebas: solo lo ve el secretario hasta que se abra (lib/inventario.js)
+    (INVENTARIO_ABIERTO || entraEnPruebas(rolUsuario)) && {
+      id: 'inventario',
+      emoji: '📦',
+      titulo: 'Inventario del centro',
+      descripcion: 'Libro de Inventario: revisión de cada curso por departamentos, bajas, traspasos y PDF',
+      href: '/gestion/inventario',
+      bg: '#fff7ed',
+      border: '#fdba74',
+      color: '#7c2d12',
+      enPruebas: !INVENTARIO_ABIERTO,
+    },
     {
       id: 'datos',
       emoji: '📊',
@@ -280,7 +293,7 @@ export default function PanelGestion() {
 
         {/* GRID DE MÓDULOS */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 20 }}>
-          {MODULOS.map(mod => (
+          {MODULOS.filter(Boolean).map(mod => (
             <a
               key={mod.id}
               href={mod.href}
@@ -305,6 +318,16 @@ export default function PanelGestion() {
                 e.currentTarget.style.boxShadow = '0 2px 8px rgba(0,0,0,0.08)';
               }}
             >
+              {mod.enPruebas && (
+                <span style={{
+                  position: 'absolute', top: 12, right: 12,
+                  backgroundColor: '#fde68a', color: '#78350f',
+                  fontSize: 10, fontWeight: 800, padding: '3px 9px',
+                  borderRadius: 20, letterSpacing: 0.3,
+                }}>
+                  🔒 EN PRUEBAS
+                </span>
+              )}
               {mod.aviso && (
                 <span style={{
                   position: 'absolute', top: 12, right: 12,

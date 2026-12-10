@@ -1,0 +1,422 @@
+import { createClient } from '@supabase/supabase-js';
+import { verificarSesion, esDirectivo, COOKIE } from '@/lib/sesion';
+import { claveServidor } from '@/lib/claveServidor';
+import { getCursoActual } from '@/lib/curso';
+import {
+  INVENTARIO_ABIERTO, entraEnPruebas, ESTADOS, INCIDENCIAS, hojasDe, hoyMadrid,
+} from '@/lib/inventario';
+
+export const dynamic = 'force-dynamic';
+
+/**
+ * INVENTARIO DEL CENTRO
+ *
+ *   · Jefe/a de departamento: solo los bienes de SU departamento (el de su
+ *     ficha en profesores). Revisa, cambia la dependencia y da de alta.
+ *     No da de baja: lo propone marcando 🗑 o ✘.
+ *   · Equipo directivo (Secretaría): todos los bienes, incluidos los de
+ *     departamento NULL (Aula ATECA, Aula del Futuro, Aulas Althia,
+ *     Cafetería). Además da de baja y traspasa.
+ *   · Nadie borra filas: las bajas se registran, no se borran.
+ *
+ * Todo el filtrado por departamento se hace AQUÍ con la sesión firmada;
+ * el navegador no decide nada. Las tablas están cerradas a la clave
+ * pública: todo pasa por esta ruta con la clave de servicio.
+ *
+ * Mientras INVENTARIO_ABIERTO (lib/inventario.js) sea false, solo entra
+ * el secretario.
+ */
+
+const BIENES = 'inventario_bienes';
+const REVISIONES = 'inventario_revisiones';
+const TROZO = 1000;
+
+function supa() {
+  return createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL,
+    claveServidor(),
+    { auth: { persistSession: false, autoRefreshToken: false } }
+  );
+}
+
+async function sesionDe(request) {
+  const secreto = process.env.SESSION_SECRET;
+  if (!secreto) return null;
+  const m = (request.headers.get('cookie') || '').match(new RegExp(`${COOKIE}=([^;]+)`));
+  if (!m) return null;
+  return verificarSesion(m[1], secreto);
+}
+
+const rolesDe = p => Array.isArray(p?.rol) ? p.rol : [];
+const nombreDe = p => p ? `${p.nombre || ''} ${p.apellidos || ''}`.trim() : '';
+const texto = (v, max = 500) => String(v ?? '').trim().slice(0, max);
+
+/** Mensaje claro si aún no se han ejecutado los SQL del inventario */
+function errorBD(error) {
+  const msg = error?.message || String(error || '');
+  if (/does not exist|no existe|Could not find the table|schema cache/i.test(msg) && /inventario_/i.test(msg)) {
+    return Response.json({ error: 'Faltan las tablas del inventario: ejecuta en Supabase inventario_01_tablas.sql y los cuatro de datos.' }, { status: 500 });
+  }
+  return Response.json({ error: msg }, { status: 500 });
+}
+
+/** Lee todas las filas, de 1000 en 1000 (Supabase no da más de una vez) */
+async function todas(construir) {
+  const filas = [];
+  for (let desde = 0; ; desde += TROZO) {
+    const { data, error } = await construir().range(desde, desde + TROZO - 1);
+    if (error) throw error;
+    filas.push(...(data || []));
+    if (!data || data.length < TROZO) break;
+  }
+  return filas;
+}
+
+/** Revisiones del curso de esos bienes, en tandas para no alargar la URL */
+async function revisionesDe(sb, ids, curso) {
+  const out = [];
+  for (let i = 0; i < ids.length; i += 150) {
+    const { data, error } = await sb.from(REVISIONES).select('*')
+      .eq('curso', curso).in('bien_id', ids.slice(i, i + 150));
+    if (error) throw error;
+    out.push(...(data || []));
+  }
+  return out;
+}
+
+/** Quién es y qué puede: { yo, directivo, jefe, departamento } o { error } */
+async function perfilDe(sb, sesion) {
+  const { data } = await sb.from('profesores')
+    .select('id, nombre, apellidos, departamento, rol').eq('id', sesion.id);
+  const yo = (data || [])[0] || null;
+  const directivo = esDirectivo(sesion);
+  const jefe = rolesDe(yo).includes('jefe_departamento') && !!yo?.departamento;
+
+  if (!INVENTARIO_ABIERTO && !entraEnPruebas(sesion.rol)) {
+    return { error: 'El módulo de inventario está en pruebas y todavía no está abierto.', status: 403 };
+  }
+  if (!directivo && !jefe) {
+    return { error: 'El inventario es para jefes de departamento y el equipo directivo.', status: 403 };
+  }
+  return { yo, directivo, jefe, departamento: yo?.departamento || '' };
+}
+
+/** ¿Puede tocar este bien? Directivo: todos. Jefe: los de su departamento. */
+const puedeConBien = (p, bien) => p.directivo || (!!bien?.departamento && bien.departamento === p.departamento);
+
+/** Inventarios que existen, con su departamento y cuántos bienes tienen */
+async function listaInventarios(sb) {
+  const filas = await todas(() => sb.from(BIENES).select('id, inventario, departamento, quedan').order('id'));
+  const mapa = new Map();
+  for (const b of filas) {
+    const inv = mapa.get(b.inventario) || { inventario: b.inventario, departamento: b.departamento, total: 0, en_uso: 0 };
+    inv.total++;
+    if (Number(b.quedan) > 0) inv.en_uso++;
+    if (!inv.departamento && b.departamento) inv.departamento = b.departamento;
+    mapa.set(b.inventario, inv);
+  }
+  return { inventarios: [...mapa.values()].sort((a, b) => a.inventario.localeCompare(b.inventario, 'es')), filas };
+}
+
+/** Inventarios que esta persona puede abrir */
+async function misInventarios(sb, p) {
+  const { inventarios } = await listaInventarios(sb);
+  if (p.directivo) return inventarios;
+  const mios = inventarios.filter(i => i.departamento === p.departamento);
+  // Departamento sin bienes todavía (Geografía e Historia): empieza dando altas
+  if (!mios.length) return [{ inventario: p.departamento, departamento: p.departamento, total: 0, en_uso: 0, nuevo: true }];
+  return mios;
+}
+
+async function bienDe(sb, id) {
+  const { data, error } = await sb.from(BIENES).select('*').eq('id', id);
+  if (error) throw error;
+  return (data || [])[0] || null;
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// LECTURA
+//   ?accion=inicio                     → perfil, curso e inventarios que puede abrir
+//   ?accion=bienes&inventario=X        → bienes de ese inventario + su revisión del curso
+//   ?accion=resumen                    → (directivo) una fila por inventario
+//   ?accion=tramitar                   → (directivo) bienes con ⚠ 🗑 ✘ ↪ del curso
+//   ?accion=exportar&inventario=X|*    → (directivo) para el PDF y el CSV
+// ─────────────────────────────────────────────────────────────────────
+export async function GET(request) {
+  try {
+    const sesion = await sesionDe(request);
+    if (!sesion?.id) return Response.json({ error: 'sin_sesion' }, { status: 401 });
+
+    const sb = supa();
+    const p = await perfilDe(sb, sesion);
+    if (p.error) return Response.json({ error: p.error }, { status: p.status });
+
+    const params = new URL(request.url).searchParams;
+    const accion = params.get('accion') || 'inicio';
+    const curso = await getCursoActual();
+
+    if (accion === 'inicio') {
+      return Response.json({
+        curso,
+        directivo: p.directivo,
+        jefe: p.jefe,
+        departamento: p.departamento,
+        nombre: nombreDe(p.yo),
+        enPruebas: !INVENTARIO_ABIERTO,
+        inventarios: await misInventarios(sb, p),
+      });
+    }
+
+    if (accion === 'bienes') {
+      const inventario = texto(params.get('inventario'), 200);
+      if (!inventario) return Response.json({ error: 'Falta el inventario' }, { status: 400 });
+
+      let bienes = await todas(() => sb.from(BIENES).select('*')
+        .eq('inventario', inventario).order('hoja').order('orden').order('id'));
+      // El jefe solo recibe lo de su departamento, pida lo que pida
+      if (!p.directivo) {
+        if (bienes.some(b => b.departamento !== p.departamento)) {
+          return Response.json({ error: 'Ese inventario no es de tu departamento' }, { status: 403 });
+        }
+        if (!bienes.length && inventario !== p.departamento) {
+          return Response.json({ error: 'Ese inventario no es de tu departamento' }, { status: 403 });
+        }
+      }
+      const revs = await revisionesDe(sb, bienes.map(b => b.id), curso);
+      const porBien = Object.fromEntries(revs.map(r => [r.bien_id, r]));
+      bienes = bienes.map(b => ({ ...b, revision: porBien[b.id] || null }));
+      return Response.json({ curso, inventario, bienes });
+    }
+
+    // ── Lo que sigue es de Secretaría / equipo directivo ──
+    if (!p.directivo) return Response.json({ error: 'Solo Secretaría y el equipo directivo' }, { status: 403 });
+
+    if (accion === 'resumen') {
+      const { inventarios, filas } = await listaInventarios(sb);
+      const revs = await todas(() => sb.from(REVISIONES).select('id, bien_id, estado').eq('curso', curso).order('id'));
+      const estadoDe = Object.fromEntries(revs.map(r => [r.bien_id, r.estado]));
+      const res = Object.fromEntries(inventarios.map(i => [i.inventario, {
+        inventario: i.inventario, departamento: i.departamento, en_uso: 0, revisados: 0,
+        correcto: 0, averiado: 0, baja: 0, no_esta: 0, traspasado: 0,
+      }]));
+      for (const b of filas) {
+        if (Number(b.quedan) <= 0) continue;
+        const r = res[b.inventario];
+        r.en_uso++;
+        const e = estadoDe[b.id];
+        if (e && ESTADOS[e]) { r.revisados++; r[e]++; }
+      }
+      return Response.json({ curso, resumen: Object.values(res) });
+    }
+
+    if (accion === 'tramitar') {
+      const revs = await todas(() => sb.from(REVISIONES).select('*')
+        .eq('curso', curso).in('estado', INCIDENCIAS).order('id'));
+      const ids = revs.map(r => r.bien_id);
+      const bienes = [];
+      for (let i = 0; i < ids.length; i += 150) {
+        const { data, error } = await sb.from(BIENES).select('*').in('id', ids.slice(i, i + 150));
+        if (error) throw error;
+        bienes.push(...(data || []));
+      }
+      const porId = Object.fromEntries(bienes.map(b => [b.id, b]));
+      const lista = revs
+        .filter(r => porId[r.bien_id])
+        .map(r => ({ ...porId[r.bien_id], revision: r }))
+        .sort((a, b) => a.inventario.localeCompare(b.inventario, 'es') || a.hoja - b.hoja || a.orden - b.orden);
+      return Response.json({ curso, bienes: lista });
+    }
+
+    if (accion === 'exportar') {
+      const inventario = texto(params.get('inventario'), 200);
+      const bienes = await todas(() => {
+        let q = sb.from(BIENES).select('*');
+        if (inventario && inventario !== '*') q = q.eq('inventario', inventario);
+        return q.order('inventario').order('hoja').order('orden').order('id');
+      });
+      const revs = await todas(() => sb.from(REVISIONES).select('id, bien_id, estado, destino').eq('curso', curso).order('id'));
+      const porBien = Object.fromEntries(revs.map(r => [r.bien_id, r]));
+      return Response.json({ curso, bienes: bienes.map(b => ({ ...b, revision: porBien[b.id] || null })) });
+    }
+
+    return Response.json({ error: 'Acción desconocida' }, { status: 400 });
+  } catch (e) {
+    return errorBD(e);
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// ESCRITURA
+//   revisar · quitar · dependencia · alta · baja (directivo) · traspasar (directivo)
+// ─────────────────────────────────────────────────────────────────────
+export async function POST(request) {
+  try {
+    const sesion = await sesionDe(request);
+    if (!sesion?.id) return Response.json({ error: 'sin_sesion' }, { status: 401 });
+
+    const sb = supa();
+    const p = await perfilDe(sb, sesion);
+    if (p.error) return Response.json({ error: p.error }, { status: p.status });
+
+    const { accion, bien_id, datos = {} } = await request.json();
+    const curso = await getCursoActual();
+    const hoy = hoyMadrid();
+
+    // ─── Alta de un bien nuevo ───
+    if (accion === 'alta') {
+      const inventario = texto(datos.inventario, 200);
+      const hoja = Number(datos.hoja);
+      const denominacion = texto(datos.denominacion, 1000);
+      const cantidad = Number(datos.cantidad);
+      const fecha = /^\d{4}-\d{2}-\d{2}$/.test(datos.fecha_alta || '') ? datos.fecha_alta : hoy;
+      if (!inventario) return Response.json({ error: 'Falta el inventario' }, { status: 400 });
+      if (!hojasDe(inventario).some(h => h.n === hoja)) return Response.json({ error: 'Elige la hoja' }, { status: 400 });
+      if (!denominacion) return Response.json({ error: 'Escribe la denominación' }, { status: 400 });
+      if (!Number.isInteger(cantidad) || cantidad < 1 || cantidad > 100000) return Response.json({ error: 'La cantidad no es válida' }, { status: 400 });
+      if (fecha > hoy) return Response.json({ error: 'La fecha de alta no puede ser futura' }, { status: 400 });
+
+      // Departamento del inventario: el que ya tienen sus bienes
+      const { data: muestra, error: e1 } = await sb.from(BIENES).select('departamento').eq('inventario', inventario).limit(1);
+      if (e1) throw e1;
+      let departamento;
+      if (muestra?.length) departamento = muestra[0].departamento;
+      else if (p.directivo) departamento = datos.departamento ? texto(datos.departamento, 100) : null;
+      else departamento = p.departamento;   // inventario nuevo de su departamento
+
+      if (!p.directivo && (departamento !== p.departamento || (!muestra?.length && inventario !== p.departamento))) {
+        return Response.json({ error: 'Solo puedes dar de alta en el inventario de tu departamento' }, { status: 403 });
+      }
+
+      const { data: ult, error: e2 } = await sb.from(BIENES).select('orden')
+        .eq('inventario', inventario).eq('hoja', hoja).order('orden', { ascending: false }).limit(1);
+      if (e2) throw e2;
+      const orden = Number(ult?.[0]?.orden || 0) + 1;
+
+      const { data, error } = await sb.from(BIENES).insert([{
+        inventario, departamento, hoja, orden, denominacion,
+        dependencia: texto(datos.dependencia, 200) || null,
+        cantidad,
+        fecha_alta: fecha,
+        anio_alta: Number(fecha.slice(0, 4)),
+        cantidad_baja: 0,
+        observaciones: texto(datos.observaciones, 2000) || null,
+        creado_por: sesion.id,
+      }]).select('*');
+      if (error) throw error;
+      return Response.json({ ok: true, bien: { ...data[0], revision: null } });
+    }
+
+    // A partir de aquí todas trabajan sobre un bien existente
+    if (!bien_id) return Response.json({ error: 'Falta el bien' }, { status: 400 });
+    const bien = await bienDe(sb, bien_id);
+    if (!bien) return Response.json({ error: 'No existe ese bien' }, { status: 404 });
+    if (!puedeConBien(p, bien)) return Response.json({ error: 'Ese bien no es de tu departamento' }, { status: 403 });
+    const enUso = Number(bien.quedan) > 0;
+
+    // ─── Marcar la revisión del curso ───
+    if (accion === 'revisar') {
+      const estado = String(datos.estado || '');
+      if (!ESTADOS[estado]) return Response.json({ error: 'Estado no válido' }, { status: 400 });
+      if (!enUso) return Response.json({ error: 'Ese bien está dado de baja' }, { status: 400 });
+      const destino = texto(datos.destino, 300);
+      if (estado === 'traspasado' && !destino) return Response.json({ error: 'Indica adónde se ha traspasado' }, { status: 400 });
+
+      const fila = { bien_id: bien.id, curso, estado, destino: estado === 'traspasado' ? destino : null };
+      let r = await sb.from(REVISIONES).upsert([{ ...fila, revisado_por: sesion.id }], { onConflict: 'bien_id,curso' }).select('*');
+      // Si la tabla no tiene la columna de quién revisó, se guarda sin ella
+      if (r.error && /revisado_por/.test(r.error.message || '')) {
+        r = await sb.from(REVISIONES).upsert([fila], { onConflict: 'bien_id,curso' }).select('*');
+      }
+      if (r.error) throw r.error;
+      return Response.json({ ok: true, revision: r.data[0] });
+    }
+
+    // ─── Quitar la marca: vuelve a «sin revisar» ───
+    if (accion === 'quitar') {
+      const { error } = await sb.from(REVISIONES).delete().eq('bien_id', bien.id).eq('curso', curso);
+      if (error) throw error;
+      return Response.json({ ok: true });
+    }
+
+    // ─── Cambiar la dependencia (se movió de aula dentro del dpto.) ───
+    if (accion === 'dependencia') {
+      const dependencia = texto(datos.dependencia, 200) || null;
+      const { data, error } = await sb.from(BIENES).update({ dependencia }).eq('id', bien.id).select('*');
+      if (error) throw error;
+      return Response.json({ ok: true, bien: data[0] });
+    }
+
+    // ── Bajas y traspasos: solo Secretaría / equipo directivo ──
+    if (!p.directivo) return Response.json({ error: 'Las bajas las tramita Secretaría. Márcalo con 🗑 o ✘.' }, { status: 403 });
+
+    if (accion === 'baja') {
+      if (!enUso) return Response.json({ error: 'Ese bien ya está dado de baja' }, { status: 400 });
+      const n = datos.cantidad_baja === undefined || datos.cantidad_baja === '' ? Number(bien.quedan) : Number(datos.cantidad_baja);
+      if (!Number.isInteger(n) || n < 1 || n > Number(bien.quedan)) {
+        return Response.json({ error: `La cantidad de baja debe estar entre 1 y ${bien.quedan}` }, { status: 400 });
+      }
+      const fecha = /^\d{4}-\d{2}-\d{2}$/.test(datos.fecha_baja || '') ? datos.fecha_baja : hoy;
+      const motivo = texto(datos.motivo_baja, 500);
+      if (!motivo) return Response.json({ error: 'Escribe el motivo de la baja' }, { status: 400 });
+
+      const { data, error } = await sb.from(BIENES).update({
+        fecha_baja: fecha,
+        motivo_baja: bien.motivo_baja ? `${bien.motivo_baja}; ${motivo}` : motivo,
+        cantidad_baja: Number(bien.cantidad_baja || 0) + n,
+      }).eq('id', bien.id).select('*');
+      if (error) throw error;
+      return Response.json({ ok: true, bien: data[0] });
+    }
+
+    if (accion === 'traspasar') {
+      if (!enUso) return Response.json({ error: 'Ese bien ya está dado de baja' }, { status: 400 });
+      const destinoInv = texto(datos.inventario_destino, 200);
+      if (!destinoInv) return Response.json({ error: 'Elige el inventario de destino' }, { status: 400 });
+      if (destinoInv === bien.inventario) return Response.json({ error: 'El destino es el mismo inventario' }, { status: 400 });
+
+      const { data: muestra, error: e1 } = await sb.from(BIENES).select('departamento').eq('inventario', destinoInv).limit(1);
+      if (e1) throw e1;
+      if (!muestra?.length) return Response.json({ error: 'No existe ese inventario de destino' }, { status: 400 });
+
+      const { data: ult, error: e2 } = await sb.from(BIENES).select('orden')
+        .eq('inventario', destinoInv).eq('hoja', bien.hoja).order('orden', { ascending: false }).limit(1);
+      if (e2) throw e2;
+
+      const unidades = Number(bien.quedan);
+      // 1) Alta en el destino
+      const { data: nuevo, error: e3 } = await sb.from(BIENES).insert([{
+        inventario: destinoInv,
+        departamento: muestra[0].departamento,
+        hoja: bien.hoja,
+        orden: Number(ult?.[0]?.orden || 0) + 1,
+        denominacion: bien.denominacion,
+        dependencia: null,
+        cantidad: unidades,
+        fecha_alta: hoy,
+        anio_alta: Number(hoy.slice(0, 4)),
+        cantidad_baja: 0,
+        observaciones: `Traspasado desde ${bien.inventario} (hoja ${bien.hoja}, nº ${bien.orden})`,
+        creado_por: sesion.id,
+      }]).select('*');
+      if (e3) throw e3;
+
+      // 2) Baja en el origen
+      const motivo = `Traspaso a ${destinoInv}`;
+      const { data: viejo, error: e4 } = await sb.from(BIENES).update({
+        fecha_baja: hoy,
+        motivo_baja: bien.motivo_baja ? `${bien.motivo_baja}; ${motivo}` : motivo,
+        cantidad_baja: Number(bien.cantidad_baja || 0) + unidades,
+      }).eq('id', bien.id).select('*');
+      if (e4) {
+        // Si no se pudo dar de baja el origen, se deshace el alta para no duplicar
+        await sb.from(BIENES).delete().eq('id', nuevo[0].id);
+        throw e4;
+      }
+      return Response.json({ ok: true, bien: viejo[0], nuevo: nuevo[0] });
+    }
+
+    return Response.json({ error: 'Acción desconocida' }, { status: 400 });
+  } catch (e) {
+    return errorBD(e);
+  }
+}

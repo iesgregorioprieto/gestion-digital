@@ -10,6 +10,7 @@ import { quitarSwViejos } from '@/lib/swAvisos';
 import AvisoCuadrante from '@/components/AvisoCuadrante';
 import TareasPendientes from '@/components/TareasPendientes';
 import Buscador from '@/components/Buscador';
+import { INVENTARIO_ABIERTO } from '@/lib/inventario';
 import ValoracionModulo from '@/components/ValoracionModulo';
 
 export default function PanelProfesor() {
@@ -284,6 +285,18 @@ export default function PanelProfesor() {
       roles: ['todos'],
       soloJefeDepartamento: true,
       color: '#57534e', bg: '#fafaf9', border: '#d6d3d1',
+    },
+    {
+      id: 'inventario',
+      emoji: '📦',
+      titulo: 'Inventario',
+      descripcion: 'Revisa el material de tu departamento este curso y da de alta lo nuevo',
+      href: '/inventario',
+      disponible: true,
+      roles: ['todos'],
+      soloJefeDepartamento: true,
+      oculto: !INVENTARIO_ABIERTO,   // en pruebas hasta la reunión del equipo directivo
+      color: '#7c2d12', bg: '#fff7ed', border: '#fdba74',
     },
     {
       id: 'tutorias',
