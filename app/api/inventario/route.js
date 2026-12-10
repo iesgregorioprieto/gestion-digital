@@ -32,7 +32,7 @@ export const dynamic = 'force-dynamic';
  * La columna «curso» de inventario_revisiones guarda el nombre de la revisión.
  *
  * Mientras INVENTARIO_ABIERTO (lib/inventario.js) sea false, solo entra
- * el secretario.
+ * el equipo directivo.
  */
 
 const BIENES = 'inventario_bienes';
