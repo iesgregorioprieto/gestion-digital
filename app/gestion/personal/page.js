@@ -29,6 +29,8 @@ const ROLES_DOCENTES = [
   { valor: 'profesor', etiqueta: '📚 Profesor/a' },
   { valor: 'tutor', etiqueta: '🤝 Tutor/a' },
   { valor: 'jefe_departamento', etiqueta: '📂 Jefe/a de Departamento' },
+  // Sugerencia #271: abre Planos (y el futuro módulo de PRL)
+  { valor: 'responsable_prl', etiqueta: '🦺 Responsable de PRL' },
 ];
 
 // El sector de guardia se deriva automáticamente del departamento (ver lib/sectores.js)
@@ -248,6 +250,7 @@ export default function PanelSecretario() {
     if (p.rol_gestion === 'jefe_estudios') etiquetas.push('📋 Jefe/a de Estudios');
     if (p.rol_gestion === 'secretario') etiquetas.push('📁 Secretario/a');
     if (roles.includes('jefe_departamento')) etiquetas.push('📂 Jefe/a Dpto.');
+    if (roles.includes('responsable_prl')) etiquetas.push('🦺 Resp. PRL');
     if (roles.includes('tutor')) etiquetas.push(`🤝 Tutor/a${p.grupo_tutoria ? ` (${p.grupo_tutoria})` : ''}`);
     if (roles.includes('profesor')) etiquetas.push('📚 Profesor/a');
     return etiquetas.join(' · ');

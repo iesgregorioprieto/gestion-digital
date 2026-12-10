@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { tutoriaEfectiva } from '@/lib/tutoriaEfectiva';
 import { grupoTutoriaValido, MENSAJE_TUTORIA } from '@/lib/gruposDelCurso';
-import { verificarSesion, esDirectivo, COOKIE } from '@/lib/sesion';
+import { verificarSesion, esDirectivo, COOKIE, ROLES_DE_SECRETARIA } from '@/lib/sesion';
 import { claveServidor } from '@/lib/claveServidor';
 import { buscarDuplicado } from '@/lib/duplicadosProfesor';
 
@@ -106,6 +106,19 @@ export async function POST(request) {
       const limpio = {};
       for (const k of permitidos) {
         if (datos && k in datos) limpio[k] = datos[k];
+      }
+
+      // Los roles que asigna secretaría (jefe de departamento, responsable
+      // de PRL) no se tocan desde la propia ficha: se conservan los que ya
+      // tenía y no se puede añadir ninguno. El de tutor sí lo marca él.
+      if ('rol' in limpio) {
+        const { data: ya } = await supa().from('profesores').select('rol').eq('id', sesion.id);
+        const guardados = Array.isArray((ya || [])[0]?.rol) ? ya[0].rol : ['profesor'];
+        const pedidos = Array.isArray(limpio.rol) ? limpio.rol : [];
+        const propios = pedidos.filter(r => typeof r === 'string' && !ROLES_DE_SECRETARIA.includes(r));
+        const deSecretaria = guardados.filter(r => ROLES_DE_SECRETARIA.includes(r));
+        limpio.rol = [...new Set([...propios, ...deSecretaria])];
+        if (!limpio.rol.includes('profesor')) limpio.rol.unshift('profesor');
       }
 
       // Si su antigüedad sale de la hoja de servicios, no se toca a mano:

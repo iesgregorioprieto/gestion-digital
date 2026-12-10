@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import { verificarSesion, esDirectivo, COOKIE } from '@/lib/sesion';
+import { verificarSesion, esDirectivo, puedePlanos, COOKIE } from '@/lib/sesion';
 import { claveServidor } from '@/lib/claveServidor';
 
 /**
@@ -155,6 +155,9 @@ export async function GET(request) {
     autorizado = (data || []).some(m => m.profesor_id === sesion.id);
   }
 
+  // Fotos de cuadros y llaves: también la responsable de PRL (#271)
+  if (!autorizado && bucket === 'planos-fotos') autorizado = puedePlanos(sesion);
+
   // El calendario escolar lo consulta todo el claustro: no lleva nada
   // personal, es el documento de la Consejería.
   if (!autorizado && bucket === 'calendario') autorizado = true;
@@ -196,7 +199,9 @@ export async function POST(request) {
     return Response.json({ error: 'Almacén no permitido' }, { status: 403 });
   }
 
-  if (BUCKETS_DIRECTIVOS.includes(bucket) && !esDirectivo(sesion)) {
+  // Las fotos de Planos también las sube la responsable de PRL (#271)
+  const puedeSubir = bucket === 'planos-fotos' ? puedePlanos(sesion) : esDirectivo(sesion);
+  if (BUCKETS_DIRECTIVOS.includes(bucket) && !puedeSubir) {
     return Response.json({ error: 'sin_permisos' }, { status: 403 });
   }
 

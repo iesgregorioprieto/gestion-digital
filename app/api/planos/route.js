@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import { verificarSesion, esDirectivo, COOKIE } from '@/lib/sesion';
+import { verificarSesion, puedePlanos, COOKIE } from '@/lib/sesion';
 import { claveServidor } from '@/lib/claveServidor';
 import { planoPorId, TIPOS_PUNTO } from '@/lib/planos';
 import PB from '@/lib/planos/PB';
@@ -49,7 +49,8 @@ async function sesionDe(request) {
 async function directivo(request) {
   const sesion = await sesionDe(request);
   if (!sesion) return { error: Response.json({ error: 'sin_sesion' }, { status: 401 }) };
-  if (!esDirectivo(sesion)) return { error: Response.json({ error: 'sin_permisos' }, { status: 403 }) };
+  // Equipo directivo y responsable de PRL (sugerencia #271)
+  if (!puedePlanos(sesion)) return { error: Response.json({ error: 'sin_permisos' }, { status: 403 }) };
   return { sesion };
 }
 

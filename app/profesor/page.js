@@ -299,6 +299,19 @@ export default function PanelProfesor() {
       color: '#7c2d12', bg: '#fff7ed', border: '#fdba74',
     },
     {
+      // Responsable de Prevención de Riesgos Laborales (sugerencia #271).
+      // El director ya tiene Planos en Gestión: aquí solo lo ve ella.
+      id: 'planos-prl',
+      emoji: '🗺️',
+      titulo: 'Planos del centro',
+      descripcion: 'Cuadros eléctricos, llaves de paso, extintores… marcados en el plano con foto',
+      href: '/gestion/planos',
+      disponible: true,
+      roles: ['responsable_prl'],
+      oculto: !roles.includes('responsable_prl'),
+      color: '#4338ca', bg: '#eef2ff', border: '#c7d2fe',
+    },
+    {
       id: 'tutorias',
       emoji: '🤝',
       titulo: 'Tutorías',

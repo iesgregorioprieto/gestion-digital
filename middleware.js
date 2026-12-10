@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { verificarSesion, esDirectivo, COOKIE } from '@/lib/sesion';
+import { verificarSesion, esDirectivo, puedePlanos, COOKIE } from '@/lib/sesion';
 
 /**
  * PORTERO DEL SERVIDOR
@@ -43,7 +43,11 @@ export async function middleware(request) {
   const token = request.cookies.get(COOKIE)?.value;
   const sesion = await verificarSesion(token, secreto);
 
-  if (!esDirectivo(sesion)) {
+  // Planos: también la responsable de PRL (sugerencia #271)
+  const esPlanos = pathname === '/gestion/planos' || pathname.startsWith('/gestion/planos/');
+  const permitido = esPlanos ? puedePlanos(sesion) : esDirectivo(sesion);
+
+  if (!permitido) {
     const destino = new URL('/login', request.url);
     destino.searchParams.set('motivo', 'permisos');
     return NextResponse.redirect(destino);

@@ -97,6 +97,13 @@ export default function Planos() {
   };
   useEffect(() => { cargar(); }, []);
 
+  // La responsable de PRL (#271) no entra en Gestión: su flecha vuelve a su panel.
+  const [volver, setVolver] = useState('/gestion');
+  useEffect(() => {
+    const rg = sessionStorage.getItem('profesor_rol_gestion') || '';
+    if (!['director', 'secretario', 'jefe_estudios'].includes(rg)) setVolver('/profesor');
+  }, []);
+
   const delPlano = useMemo(() => puntos.filter(p => p.plano === planoId), [puntos, planoId]);
   const visibles = useMemo(() => {
     const q = normal(busca);
@@ -294,10 +301,10 @@ export default function Planos() {
 
       {/* CABECERA */}
       <div className="no-imprimir" style={{ backgroundColor: azul, color: 'white', padding: '14px 18px', display: 'flex', alignItems: 'center', gap: 12 }}>
-        <a href="/gestion" style={{ color: 'white', textDecoration: 'none', fontSize: 20 }}>←</a>
+        <a href={volver} style={{ color: 'white', textDecoration: 'none', fontSize: 20 }}>←</a>
         <div style={{ flex: 1 }}>
           <div style={{ fontSize: 16, fontWeight: 800 }}>🗺️ Planos del centro</div>
-          <div style={{ fontSize: 11, opacity: 0.85 }}>Cuadros eléctricos, llaves de paso, extintores… · solo equipo directivo</div>
+          <div style={{ fontSize: 11, opacity: 0.85 }}>Cuadros eléctricos, llaves de paso, extintores… · equipo directivo y responsable de PRL</div>
         </div>
         <button onClick={imprimir} style={btnCabecera}>🖨️ Imprimir</button>
       </div>
