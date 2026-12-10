@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import Asistente from './Asistente';
+import DocumentosDual from './DocumentosDual';
 
 /**
  * ACCIDENTES DE TRABAJO · ¿QUÉ HAGO? — petición #269 de María Luz Navas (PRL)
@@ -137,6 +138,8 @@ function CartelCompleto({ onVolverGuia }) {
             </div>
           ))}
         </div>
+
+        <DocumentosDual />
 
         <div className="acc-tarjeta" style={{ backgroundColor:'#fffbeb', border:'1px solid #fcd34d', borderRadius:12,
                                               padding:'12px 14px', fontSize:14.5, lineHeight:1.45, color:'#78350f' }}>

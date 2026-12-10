@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { CENTRO, SOLIMAT_CERCANO } from './datos';
+import { URL_VOLANTE_DUAL, URL_PROTOCOLO_DUAL, estiloDescarga } from './DocumentosDual';
 
 /**
  * GUÍA PASO A PASO ANTE UN ACCIDENTE — idea de Luis Javier (10 dic. 2026)
@@ -105,10 +106,12 @@ function pasosDe(quien, estado, parte) {
       P.push({ t: 'Botiquín de la empresa', d: 'Aunque no vaya al médico, el tutor tiene que comunicarlo.' });
     } else {
       P.push({ t: 'Va siempre a Solimat, con el volante del centro', d: 'El volante, firmado y sellado, se pide en Secretaría. Si es urgente, que vaya sin él. Para saber el centro de Solimat más cercano a la empresa: 900 111 072.',
-               acciones: [<Llamar key="900" tel="900111072" color={AZUL} relleno={false}>900 111 072</Llamar>,
+               acciones: [<a key="vol" href={URL_VOLANTE_DUAL} style={estiloDescarga}>📄 Volante</a>,
+                          <Llamar key="900" tel="900111072" color={AZUL} relleno={false}>900 111 072</Llamar>,
                           <Llamar key="ext" tel="+34925727272" color={AZUL} relleno={false}>Desde el extranjero</Llamar>] });
     }
-    P.push({ t: 'El tutor avisa a Secretaría', d: 'Para tramitar el parte Delt@ (o la relación mensual si no hay baja). Sin él, Solimat no cubre los gastos.' });
+    P.push({ t: 'El tutor avisa a Secretaría', d: 'Para tramitar el parte Delt@ (o la relación mensual si no hay baja). Sin él, Solimat no cubre los gastos.',
+             acciones: [<a key="prot" href={URL_PROTOCOLO_DUAL} style={estiloDescarga}>📘 Protocolo de Solimat</a>] });
     return P;
   }
 
