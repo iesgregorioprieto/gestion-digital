@@ -17,12 +17,17 @@ const SOLO_DIRECTIVOS = [
   '/jefe-estudios',
 ];
 
+// Rutas que ve el equipo directivo y la responsable de PRL
+const DIRECTIVOS_Y_PRL = [
+  '/accidentes',   // en pruebas: de momento no lo ve el claustro (Luis Javier, 10 dic. 2026)
+];
+
 export async function middleware(request) {
   const { pathname } = request.nextUrl;
 
-  const protegida = SOLO_DIRECTIVOS.some(
-    r => pathname === r || pathname.startsWith(r + '/')
-  );
+  const coincide = r => pathname === r || pathname.startsWith(r + '/');
+  const esPrl = DIRECTIVOS_Y_PRL.some(coincide);
+  const protegida = esPrl || SOLO_DIRECTIVOS.some(coincide);
   if (!protegida) return NextResponse.next();
 
   const secreto = process.env.SESSION_SECRET;
@@ -45,7 +50,7 @@ export async function middleware(request) {
 
   // Planos: también la responsable de PRL (sugerencia #271)
   const esPlanos = pathname === '/gestion/planos' || pathname.startsWith('/gestion/planos/');
-  const permitido = esPlanos ? puedePlanos(sesion) : esDirectivo(sesion);
+  const permitido = (esPlanos || esPrl) ? puedePlanos(sesion) : esDirectivo(sesion);
 
   if (!permitido) {
     const destino = new URL('/login', request.url);
@@ -61,5 +66,6 @@ export const config = {
     '/gestion/:path*',
     '/director/:path*',
     '/jefe-estudios/:path*',
+    '/accidentes/:path*',
   ],
 };

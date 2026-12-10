@@ -312,6 +312,19 @@ export default function PanelProfesor() {
       color: '#4338ca', bg: '#eef2ff', border: '#c7d2fe',
     },
     {
+      // En pruebas: de momento solo la responsable de PRL (el equipo
+      // directivo lo tiene en Gestión). Petición #269.
+      id: 'accidentes-prl',
+      emoji: '🚑',
+      titulo: 'Accidentes de trabajo',
+      descripcion: 'Qué hacer ante un accidente de un profesor o de un alumno en dual',
+      href: '/accidentes',
+      disponible: true,
+      roles: ['responsable_prl'],
+      oculto: !roles.includes('responsable_prl'),
+      color: '#b91c1c', bg: '#fef2f2', border: '#fca5a5',
+    },
+    {
       id: 'tutorias',
       emoji: '🤝',
       titulo: 'Tutorías',
