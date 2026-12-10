@@ -16,6 +16,7 @@ import { consulta, consultaRpc } from '@/lib/consulta';
 import { DEPARTAMENTOS } from '@/lib/sectores';
 import { SECCIONES, tipoDeIncidencia, deducirSeccion } from '@/lib/tiposMantenimiento';
 import InformeConserjes from '@/components/InformeConserjes';
+import InformeProfesional from '@/components/InformeProfesional';
 import { ivaDe } from '@/lib/iva';
 import AdjuntosCompra, { faltaFactura } from '@/components/AdjuntosCompra';
 
@@ -36,6 +37,7 @@ export function SeccionMantenimiento() {
   const [fotosVisibles, setFotosVisibles] = useState({});
   const [gruposAbiertos, setGruposAbiertos] = useState({});
   const [pestana, setPestana] = useState('incidencias');
+  const [seccionParte, setSeccionParte] = useState('');
 
   useEffect(() => { cargar(); }, []);
 
@@ -233,12 +235,14 @@ export function SeccionMantenimiento() {
 
       {/* PESTAÑAS */}
       <div style={{ display: 'flex', gap: 6, marginBottom: 16, borderBottom: '2px solid #e2e8f0' }}>
-        {[['incidencias', '🔧 Incidencias'], ['conserjes', '🖨️ Hoja para conserjes']].map(([id, txt]) => (
+        {[['incidencias', '🔧 Incidencias'], ['profesional', '🧰 Parte para el profesional'], ['conserjes', '🖨️ Hoja para conserjes']].map(([id, txt]) => (
           <button key={id} onClick={() => setPestana(id)} style={{ padding: '10px 16px', border: 'none', borderBottom: `3px solid ${pestana === id ? azul : 'transparent'}`, marginBottom: -2, background: 'none', color: pestana === id ? azul : '#64748b', fontWeight: 700, fontSize: 14, cursor: 'pointer' }}>{txt}</button>
         ))}
       </div>
 
-      {pestana === 'conserjes' ? (
+      {pestana === 'profesional' ? (
+        <InformeProfesional key={seccionParte || 'sin'} seccionInicial={seccionParte} incidencias={incidencias} onActualizado={cargar} avisar={mostrarMensaje} />
+      ) : pestana === 'conserjes' ? (
         <InformeConserjes incidencias={incidencias} onActualizado={cargar} avisar={mostrarMensaje} />
       ) : (<>
       {/* CONTADORES */}
@@ -299,6 +303,7 @@ export function SeccionMantenimiento() {
                 </button>
                 {abiertoG && (
                   <div style={{ padding: '10px 0 0 12px', borderLeft: '3px solid #e2e8f0', marginLeft: 14, marginTop: 6 }}>
+                    <button onClick={() => { setSeccionParte(g.tipo.id); setPestana('profesional'); }} style={{ marginBottom: 10, padding: '7px 14px', borderRadius: 7, border: `1.5px solid ${azul}`, backgroundColor: '#eef2f7', color: azul, fontSize: 13, cursor: 'pointer', fontWeight: 700 }}>🧰 Parte de trabajo de {g.tipo.label.toLowerCase()}</button>
                     {g.items.map(inc => tarjeta(inc, false))}
                   </div>
                 )}
