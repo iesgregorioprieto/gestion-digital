@@ -64,6 +64,9 @@ const texto = (v, max = 500) => String(v ?? '').trim().slice(0, max);
 /** Mensaje claro si aún no se han ejecutado los SQL del inventario */
 function errorBD(error) {
   const msg = error?.message || String(error || '');
+  if (/propiedad|cedente|cesion_desde|cesion_hasta/i.test(msg) && /column|columna/i.test(msg)) {
+    return Response.json({ error: 'Falta ejecutar en Supabase supabase/inventario_cedidos.sql (bienes cedidos).' }, { status: 500 });
+  }
   if (/inventario_campanas|inventario_archivo|inventario_cerrar/i.test(msg) && /does not exist|no existe|Could not find|schema cache/i.test(msg)) {
     return Response.json({ error: 'Falta ejecutar en Supabase supabase/inventario_revisiones_anuales.sql (revisiones por año).' }, { status: 500 });
   }
@@ -150,9 +153,30 @@ const puedeConBien = (p, bien) => p.directivo
   || (p.jefe && !!bien?.departamento && bien.departamento === p.departamento)
   || p.aulas.includes(bien?.inventario);
 
+/**
+ * Datos de propiedad que vienen del formulario. null = propio. Lanza un
+ * error con mensaje si falta el cedente.
+ */
+function datosCesion(datos) {
+  if (datos.propiedad !== 'cedido') return { propiedad: 'propio', cedente: null, cesion_desde: null, cesion_hasta: null };
+  const cedente = texto(datos.cedente, 200);
+  if (!cedente) throw Object.assign(new Error('Indica quién lo cede'), { status: 400 });
+  const fecha = v => /^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : null;
+  const desde = fecha(datos.cesion_desde), hasta = fecha(datos.cesion_hasta);
+  if (desde && hasta && hasta < desde) throw Object.assign(new Error('La fecha de fin de la cesión es anterior a la de inicio'), { status: 400 });
+  return { propiedad: 'cedido', cedente, cesion_desde: desde, cesion_hasta: hasta };
+}
+
 /** Inventarios que existen, con su departamento y cuántos bienes tienen */
 async function listaInventarios(sb) {
-  const filas = await todas(() => sb.from(BIENES).select('id, inventario, departamento, quedan, fecha_alta, fecha_baja').order('id'));
+  // Con propiedad (bienes cedidos); si aún no se ha ejecutado inventario_cedidos.sql, sin ella
+  let filas;
+  try {
+    filas = await todas(() => sb.from(BIENES).select('id, inventario, departamento, quedan, fecha_alta, fecha_baja, propiedad, cesion_hasta').order('id'));
+  } catch (e) {
+    if (!/propiedad|cesion_hasta/i.test(e?.message || '')) throw e;
+    filas = await todas(() => sb.from(BIENES).select('id, inventario, departamento, quedan, fecha_alta, fecha_baja').order('id'));
+  }
   const mapa = new Map();
   for (const b of filas) {
     const inv = mapa.get(b.inventario) || { inventario: b.inventario, departamento: b.departamento, total: 0, en_uso: 0 };
@@ -253,8 +277,9 @@ export async function GET(request) {
       const res = Object.fromEntries(inventarios.map(i => [i.inventario, {
         inventario: i.inventario, departamento: i.departamento, en_uso: 0, revisados: 0,
         correcto: 0, averiado: 0, baja: 0, no_esta: 0, traspasado: 0,
-        pendientes: 0, altas: 0, bajas: 0,
+        pendientes: 0, altas: 0, bajas: 0, cedidos: 0, cesion_vencida: 0,
       }]));
+      const hoy = hoyMadrid();
       // Año de la revisión: altas y bajas registradas ese año
       const anio = /^\d{4}$/.test(curso) ? curso : String(new Date().getFullYear());
       for (const b of filas) {
@@ -263,6 +288,10 @@ export async function GET(request) {
         if (String(b.fecha_baja || '').startsWith(anio)) r.bajas++;
         if (Number(b.quedan) <= 0) continue;
         r.en_uso++;
+        if (b.propiedad === 'cedido') {
+          r.cedidos++;
+          if (b.cesion_hasta && b.cesion_hasta < hoy) r.cesion_vencida++;
+        }
         const e = estadoDe[b.id];
         if (e && ESTADOS[e]) { r.revisados++; r[e]++; }
         if (e && INCIDENCIAS.includes(e) && e !== 'averiado') r.pendientes++;   // 🗑 ✘ ↪ sin tramitar
@@ -321,6 +350,7 @@ export async function GET(request) {
 
     return Response.json({ error: 'Acción desconocida' }, { status: 400 });
   } catch (e) {
+    if (e?.status) return Response.json({ error: e.message }, { status: e.status });
     return errorBD(e);
   }
 }
@@ -354,6 +384,35 @@ export async function POST(request) {
       });
       if (error) throw error;
       return Response.json({ ok: true, cerrada: curso, abierta: data });
+    }
+
+    // ─── «✔ Todo lo demás sigue igual» (una hoja) ───
+    // Marca como correctos, en la revisión abierta, los bienes en uso que en
+    // la revisión anterior estaban correctos y este año aún no tienen marca.
+    // No toca los que el año pasado tenían incidencia ni las altas nuevas.
+    if (accion === 'confirmar_igual') {
+      const inventario = texto(datos.inventario, 200);
+      const hoja = Number(datos.hoja);
+      const anterior = await revisionAnterior(sb);
+      if (!anterior) return Response.json({ error: 'Todavía no hay una revisión anterior con la que comparar' }, { status: 400 });
+      const deHoja = await todas(() => sb.from(BIENES).select('id, inventario, departamento, quedan')
+        .eq('inventario', inventario).eq('hoja', hoja).order('id'));
+      if (deHoja.some(b => !puedeConBien(p, b))) return Response.json({ error: 'Ese inventario no es de tu departamento' }, { status: 403 });
+      const ids = deHoja.filter(b => Number(b.quedan) > 0).map(b => b.id);
+      const yaMarcados = new Set((await revisionesDe(sb, ids, curso)).map(r => r.bien_id));
+      const aMarcar = (await revisionesDe(sb, ids, anterior))
+        .filter(r => r.estado === 'correcto' && !yaMarcados.has(r.bien_id)).map(r => r.bien_id);
+      const ahora = new Date().toISOString();   // marca de tiempo, no una fecha del calendario
+      const guardadas = [];
+      for (let i = 0; i < aMarcar.length; i += 500) {
+        const { data, error } = await sb.from(REVISIONES).upsert(aMarcar.slice(i, i + 500).map(bien_id => ({
+          bien_id, curso, estado: 'correcto', destino: null,
+          profesor_id: sesion.id, profesor_nombre: nombreDe(p.yo) || null, updated_at: ahora,
+        })), { onConflict: 'bien_id,curso', ignoreDuplicates: true }).select('*');
+        if (error) throw error;
+        guardadas.push(...(data || []));
+      }
+      return Response.json({ ok: true, n: guardadas.length, revisiones: guardadas });
     }
 
     // ─── Alta de un bien nuevo ───
@@ -394,7 +453,9 @@ export async function POST(request) {
       if (e2) throw e2;
       const orden = Number(ult?.[0]?.orden || 0) + 1;
 
+      const cesion = datosCesion(datos);
       const { data, error } = await sb.from(BIENES).insert([{
+        ...(cesion.propiedad === 'cedido' ? cesion : {}),
         inventario, departamento, hoja, orden, denominacion,
         dependencia: texto(datos.dependencia, 200) || null,
         cantidad,
@@ -449,6 +510,15 @@ export async function POST(request) {
       return Response.json({ ok: true, bien: data[0] });
     }
 
+    // ─── Propio o cedido (y quién lo cede) ───
+    if (accion === 'propiedad') {
+      const cesion = datosCesion(datos);
+      const { data, error } = await sb.from(BIENES).update({ ...cesion, updated_at: new Date().toISOString() })
+        .eq('id', bien.id).select('*');
+      if (error) throw error;
+      return Response.json({ ok: true, bien: data[0] });
+    }
+
     // ── Bajas y traspasos: solo Secretaría / equipo directivo ──
     if (!p.directivo) return Response.json({ error: 'Las bajas las tramita Secretaría. Márcalo con 🗑 o ✘.' }, { status: 403 });
 
@@ -466,6 +536,22 @@ export async function POST(request) {
         fecha_baja: fecha,
         motivo_baja: bien.motivo_baja ? `${bien.motivo_baja}; ${motivo}` : motivo,
         cantidad_baja: Number(bien.cantidad_baja || 0) + n,
+        updated_at: new Date().toISOString(),
+      }).eq('id', bien.id).select('*');
+      if (error) throw error;
+      return Response.json({ ok: true, bien: data[0] });
+    }
+
+    // ─── Devolver un bien cedido a quien lo cedió (no es una baja por deterioro) ───
+    if (accion === 'devolver') {
+      if (bien.propiedad !== 'cedido') return Response.json({ error: 'Ese bien no es cedido' }, { status: 400 });
+      if (!enUso) return Response.json({ error: 'Ese bien ya no está en el centro' }, { status: 400 });
+      const fecha = /^\d{4}-\d{2}-\d{2}$/.test(datos.fecha || '') ? datos.fecha : hoy;
+      const motivo = `Devuelto al cedente (${bien.cedente || 'cedente'})`;
+      const { data, error } = await sb.from(BIENES).update({
+        fecha_baja: fecha,
+        motivo_baja: bien.motivo_baja ? `${bien.motivo_baja}; ${motivo}` : motivo,
+        cantidad_baja: Number(bien.cantidad_baja || 0) + Number(bien.quedan),
         updated_at: new Date().toISOString(),
       }).eq('id', bien.id).select('*');
       if (error) throw error;
@@ -500,6 +586,7 @@ export async function POST(request) {
         anio_alta: Number(hoy.slice(0, 4)),
         cantidad_baja: 0,
         observaciones: `Traspasado desde ${bien.inventario} (hoja ${bien.hoja}, nº ${bien.orden})`,
+        ...(bien.propiedad === 'cedido' ? { propiedad: 'cedido', cedente: bien.cedente, cesion_desde: bien.cesion_desde, cesion_hasta: bien.cesion_hasta } : {}),
         creado_por: sesion.id,
       }]).select('*');
       if (e3) throw e3;
@@ -522,6 +609,7 @@ export async function POST(request) {
 
     return Response.json({ error: 'Acción desconocida' }, { status: 400 });
   } catch (e) {
+    if (e?.status) return Response.json({ error: e.message }, { status: e.status });
     return errorBD(e);
   }
 }

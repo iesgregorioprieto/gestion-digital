@@ -181,6 +181,7 @@ function Resumen({ datos, onRecargar, onAbrir }) {
     { t: 'Averiados', v: total.averiado, c: '#854d0e', sub: '⚠ se pueden reparar' },
     { t: `Altas en ${datos.anio}`, v: sum('altas'), c: VERDE, sub: 'bienes nuevos este año' },
     { t: `Bajas en ${datos.anio}`, v: sum('bajas'), c: '#6b7280', sub: 'registradas este año' },
+    { t: 'Bienes cedidos', v: sum('cedidos'), c: '#6d28d9', sub: sum('cesion_vencida') ? `⚠ ${sum('cesion_vencida')} con la cesión vencida` : 'no son del centro' },
   ];
 
   const Barra = ({ pct }) => (
@@ -397,6 +398,17 @@ function Tramitar({ bienes, curso, inventarios, avisar, onHecho }) {
     finally { setEnviando(false); }
   }
 
+  async function devolver(b) {
+    if (!confirm(`¿Devolver «${b.denominacion}» a ${b.cedente}? Constará como «Devuelto al cedente» con fecha de hoy.`)) return;
+    setEnviando(true);
+    try {
+      await post('devolver', b.id, {});
+      avisar(`✅ Devuelto a ${b.cedente}: ${b.denominacion}`, 'ok');
+      onHecho();
+    } catch (e) { avisar(e.message); }
+    finally { setEnviando(false); }
+  }
+
   async function traspasar() {
     if (!traspaso.inventario_destino) return avisar('Elige el inventario de destino.');
     setEnviando(true);
@@ -445,12 +457,16 @@ function Tramitar({ bienes, curso, inventarios, avisar, onHecho }) {
                 </div>
                 <div style={{ fontSize: 12.5, color: '#6b7280' }}>
                   📍 {unaLinea(b.dependencia) || 'sin dependencia'} · {b.quedan} de {b.cantidad} ud.
+                  {esCedido(b) && <span style={{ color: '#6d28d9', fontWeight: 700 }}> · 🤝 Cedido por {b.cedente}</span>}
                 </div>
                 <div style={{ fontSize: 13, fontWeight: 700, color: est.color, marginTop: 4 }}>
                   {est.emoji} {est.label}{b.revision.destino ? ` → ${b.revision.destino}` : ''}
                 </div>
                 {hecho && <div style={{ fontSize: 12, color: '#6b7280', marginTop: 3 }}>Tramitado: baja {fechaCorta(b.fecha_baja)} · {b.motivo_baja}</div>}
               </div>
+              {!hecho && esCedido(b) && (
+                <button onClick={() => devolver(b)} disabled={enviando} style={{ ...botonP, backgroundColor: '#6d28d9' }}>↩ Devolver al cedente</button>
+              )}
               {!hecho && (b.revision.estado === 'baja' || b.revision.estado === 'no_esta') && (
                 <button onClick={() => abrirBaja(b)} style={{ ...botonP, backgroundColor: '#9a3412' }}>🗑 Dar de baja</button>
               )}
@@ -516,11 +532,13 @@ const nombreSeguro = t => String(t).replace(/[^\p{L}\p{N}]+/gu, '-');
 /** Descarga un CSV (punto y coma y BOM: Excel en español lo abre bien) */
 function descargarCSV(bienes, curso, nombre) {
   const cab = ['Inventario', 'Departamento', 'Hoja', 'Nº orden', 'Denominación', 'Dependencia', 'Cantidad', 'Fecha alta',
-    'Fecha baja', 'Motivo de la baja', 'Cantidad de baja', 'Unidades que quedan', `Revisión ${curso}`, 'Observaciones'];
+    'Fecha baja', 'Motivo de la baja', 'Cantidad de baja', 'Unidades que quedan', `Revisión ${curso}`, 'Observaciones',
+    'Propiedad', 'Cedido por', 'Cedido desde', 'Cedido hasta'];
   const esc = v => { const s = String(v ?? ''); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const lineas = [cab, ...bienes.map(b => [
     b.inventario, b.departamento || 'Secretaría', `${b.hoja}. ${nombreHoja(b.hoja)}`, b.orden, unaLinea(b.denominacion), unaLinea(b.dependencia),
     b.cantidad, fechaAlta(b), fechaCorta(b.fecha_baja), b.motivo_baja, b.cantidad_baja || 0, b.quedan, revisionTexto(b), b.observaciones,
+    b.propiedad === 'cedido' ? 'Cedido' : 'Propio', b.cedente, fechaCorta(b.cesion_desde), fechaCorta(b.cesion_hasta),
   ])].map(f => f.map(esc).join(';'));
   const blob = new Blob(['﻿' + lineas.join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
@@ -532,8 +550,12 @@ function descargarCSV(bienes, curso, nombre) {
  * Añade al PDF el Libro de Inventario: una sección por inventario y hoja.
  * titulos: nº de página → texto de cabecera (se rellena aquí).
  */
-function libroEnPDF(doc, autoTable, bienes, curso, titulos, empezarEnPaginaNueva) {
+const esCedido = b => b.propiedad === 'cedido';
+
+function libroEnPDF(doc, autoTable, todos, curso, titulos, empezarEnPaginaNueva) {
   const alto = doc.internal.pageSize.getHeight();
+  // El Libro es del patrimonio del centro: los cedidos van en el anexo aparte
+  const bienes = todos.filter(b => !esCedido(b));
   const porInv = {};
   for (const b of bienes) (porInv[b.inventario] ||= []).push(b);
   const nombres = Object.keys(porInv).sort((a, b) => a.localeCompare(b, 'es'));
@@ -569,6 +591,39 @@ function libroEnPDF(doc, autoTable, bienes, curso, titulos, empezarEnPaginaNueva
       y = doc.lastAutoTable.finalY + 10;
     }
   });
+}
+
+/**
+ * Anexo: bienes cedidos (no son propiedad del centro). Devuelve si ha
+ * añadido algo. nuevaPagina=false cuando el documento aún está vacío.
+ */
+function anexoCedidos(doc, autoTable, todos, curso, titulos, nuevaPagina = true) {
+  const cedidos = todos.filter(esCedido)
+    .sort((a, b) => a.inventario.localeCompare(b.inventario, 'es') || a.hoja - b.hoja || a.orden - b.orden);
+  if (!cedidos.length) return false;
+  if (nuevaPagina) doc.addPage();
+  const cab = `Anexo · Bienes cedidos · Revisión ${curso}`;
+  titulos[doc.getCurrentPageInfo().pageNumber] = cab;
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(109, 40, 217);
+  doc.text('Anexo · Bienes cedidos (no son propiedad del centro)', 10, 26);
+  autoTable(doc, {
+    startY: 30, margin: { left: 10, right: 10, top: 22, bottom: 20 },
+    head: [['Inventario', 'Hoja', 'Nº', 'Denominación', 'Dependencia', 'Cant.', 'Cedido por', 'Desde', 'Hasta', 'Situación', `Revisión ${curso}`]],
+    body: cedidos.map(b => [
+      b.inventario, nombreHoja(b.hoja), b.orden, unaLinea(b.denominacion), unaLinea(b.dependencia), b.cantidad ?? '',
+      b.cedente || '', fechaCorta(b.cesion_desde), fechaCorta(b.cesion_hasta),
+      dadoDeBaja(b) ? `${b.motivo_baja || 'Baja'} (${fechaCorta(b.fecha_baja)})` : 'En el centro', revisionTexto(b),
+    ]),
+    styles: { fontSize: 7.5, cellPadding: 1.4, overflow: 'linebreak', valign: 'top' },
+    headStyles: { fillColor: [109, 40, 217], textColor: 255, fontSize: 7.5 },
+    alternateRowStyles: { fillColor: [245, 243, 255] },
+    columnStyles: {
+      0: { cellWidth: 30 }, 1: { cellWidth: 24 }, 2: { cellWidth: 10, halign: 'right' }, 3: { cellWidth: 62 }, 4: { cellWidth: 26 },
+      5: { cellWidth: 11, halign: 'right' }, 6: { cellWidth: 34 }, 7: { cellWidth: 17 }, 8: { cellWidth: 17 }, 9: { cellWidth: 24 }, 10: { cellWidth: 22 },
+    },
+    didDrawPage: () => { titulos[doc.getCurrentPageInfo().pageNumber] = cab; },
+  });
+  return true;
 }
 
 /** Cabecera y pie en todas las páginas */
@@ -614,8 +669,10 @@ async function informeCierre(campana, bienes) {
   const revisados = enUso.filter(b => b.revision && ESTADOS[b.revision.estado]);
   const altas = anio ? bienes.filter(b => String(b.fecha_alta || '').startsWith(anio)) : [];
   const bajas = anio ? bienes.filter(b => String(b.fecha_baja || '').startsWith(anio)) : [];
+  const cedidosEnUso = enUso.filter(esCedido).length;
   doc.text(`Bienes en uso: ${enUso.length} · Revisados: ${revisados.length} (${enUso.length ? Math.round(revisados.length * 100 / enUso.length) : 0} %)` +
-    (anio ? ` · Altas en ${anio}: ${altas.length} · Bajas en ${anio}: ${bajas.length}` : ''), 10, 45);
+    (anio ? ` · Altas en ${anio}: ${altas.length} · Bajas en ${anio}: ${bajas.length}` : '') +
+    (cedidosEnUso ? ` · Cedidos (no propios): ${cedidosEnUso}, en el anexo` : ''), 10, 45);
 
   const porInv = {};
   for (const b of bienes) (porInv[b.inventario] ||= []).push(b);
@@ -665,8 +722,9 @@ async function informeCierre(campana, bienes) {
       { 0: { cellWidth: 36 }, 1: { cellWidth: 30 }, 2: { cellWidth: 12, halign: 'right' }, 3: { cellWidth: 85 }, 4: { cellWidth: 20 }, 5: { cellWidth: 60 }, 6: { cellWidth: 17, halign: 'right' }, 7: { cellWidth: 17, halign: 'right' } });
   }
 
-  // 3. El Libro completo con la columna de esta revisión
+  // 3. El Libro completo con la columna de esta revisión, y el anexo de cedidos
   libroEnPDF(doc, autoTable, bienes, campana.nombre, titulos, true);
+  anexoCedidos(doc, autoTable, bienes, campana.nombre, titulos, true);
   cabecerasYPies(doc, titulos);
   doc.save(`informe-inventario-revision-${nombreSeguro(campana.nombre)}.pdf`);
 }
@@ -688,7 +746,9 @@ function Exportar({ inventarios, curso, avisar }) {
       if (!bienes.length) return avisar('Ese inventario no tiene bienes.');
       const { doc, autoTable } = await nuevoPDF();
       const titulos = {};
+      const propios = bienes.filter(b => !esCedido(b)).length;
       libroEnPDF(doc, autoTable, bienes, curso, titulos, false);
+      anexoCedidos(doc, autoTable, bienes, curso, titulos, propios > 0);
       cabecerasYPies(doc, titulos);
       doc.save(nombreArchivo('pdf'));
     } catch (e) { avisar(e.message); }
