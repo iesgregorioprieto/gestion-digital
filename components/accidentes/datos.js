@@ -28,19 +28,19 @@ export const RED_SOLIMAT = 'https://www.solimat.com/red-centros.html';
 export const SEMAFORO = [
   {
     color: '#15803d', bg: '#f0fdf4', borde: '#86efac', icono: '🩹',
-    titulo: 'Leve',
+    id: 'leve', titulo: 'Leve',
     sub: 'Consciente · no necesita médico',
     pasos: ['Cúralo con el botiquín.', 'Avisa a tu superior o al equipo directivo.'],
   },
   {
     color: '#c2410c', bg: '#fff7ed', borde: '#fdba74', icono: '🏥',
-    titulo: 'Necesita médico',
+    id: 'medico', titulo: 'Necesita médico',
     sub: 'Consciente · necesita asistencia',
     pasos: ['Mira abajo adónde va según quién sea.', 'Si es de Solimat y dudas adónde ir: 900 111 072.'],
   },
   {
     color: '#b91c1c', bg: '#fef2f2', borde: '#fca5a5', icono: '🚑',
-    titulo: 'Grave',
+    id: 'grave', titulo: 'Grave',
     sub: 'Inconsciente · grave · en shock',
     pasos: ['Llama al 112.', 'Di el lugar: ' + CENTRO.nombre + ', ' + CENTRO.direccion + '.', 'Explica lo ocurrido y sigue sus indicaciones.', 'No hace falta volante.'],
   },
