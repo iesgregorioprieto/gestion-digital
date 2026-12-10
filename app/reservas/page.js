@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic';
 
 import { useState, useEffect } from 'react';
 import { hoyLocal } from '@/lib/fechas';
+import { INVENTARIO_ABIERTO, INVENTARIO_RECURSO } from '@/lib/inventario';
 
 /**
  * AULAS DIVERSIFICADAS Y MATERIALES — pantalla del profesor
@@ -633,6 +634,17 @@ export default function Reservas() {
         )}
 
         {/* ══ GESTIONAR ══ */}
+        {/* Inventario de su aula especial (ATECA, Aula del Futuro) */}
+        {vista === 'gestion' && INVENTARIO_ABIERTO && !perfil.soyDirectivo &&
+          Object.entries(INVENTARIO_RECURSO).some(([, id]) => perfil.misRecursos.includes(id)) && (
+          <a href="/inventario" style={{
+            display: 'block', marginBottom: 14, padding: '12px 16px', borderRadius: 10, textDecoration: 'none',
+            backgroundColor: '#fff7ed', border: '1.5px solid #fdba74', color: '#7c2d12', fontWeight: 700, fontSize: 14,
+          }}>
+            📦 Inventario de {Object.entries(INVENTARIO_RECURSO).filter(([, id]) => perfil.misRecursos.includes(id)).map(([inv]) => inv).join(' y ')} — revisión del curso y altas →
+          </a>
+        )}
+
         {vista === 'gestion' && perfil.misRecursos.length > 0 && (
           <Gestionar gest={gest} recursos={recursos} perfil={perfil} hoy={hoy}
             post={post} leer={leer} avisar={avisar} recargar={recargarGestion} />

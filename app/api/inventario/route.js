@@ -3,7 +3,7 @@ import { verificarSesion, esDirectivo, COOKIE } from '@/lib/sesion';
 import { claveServidor } from '@/lib/claveServidor';
 import { getCursoActual } from '@/lib/curso';
 import {
-  INVENTARIO_ABIERTO, entraEnPruebas, ESTADOS, INCIDENCIAS, hojasDe, hoyMadrid, cantidadValida,
+  INVENTARIO_ABIERTO, entraEnPruebas, ESTADOS, INCIDENCIAS, hojasDe, hoyMadrid, cantidadValida, INVENTARIO_RECURSO,
 } from '@/lib/inventario';
 
 export const dynamic = 'force-dynamic';
@@ -14,6 +14,9 @@ export const dynamic = 'force-dynamic';
  *   · Jefe/a de departamento: solo los bienes de SU departamento (el de su
  *     ficha en profesores). Revisa, cambia la dependencia y da de alta.
  *     No da de baja: lo propone marcando 🗑 o ✘.
+ *   · Responsable de un aula especial (Aula ATECA, Aula del Futuro): el
+ *     inventario de su aula, con lo mismo que un jefe. Sale del responsable
+ *     del recurso en «Aulas Diversificadas y Materiales» (reserva_recursos).
  *   · Equipo directivo (Secretaría): todos los bienes, incluidos los de
  *     departamento NULL (Aula ATECA, Aula del Futuro, Aulas Althia,
  *     Cafetería). Además da de baja y traspasa.
@@ -84,25 +87,42 @@ async function revisionesDe(sb, ids, curso) {
   return out;
 }
 
-/** Quién es y qué puede: { yo, directivo, jefe, departamento } o { error } */
+/** Inventarios de aula especial de los que es responsable (por su correo) */
+async function aulasDe(sb, yo) {
+  const email = (yo?.email || '').toLowerCase();
+  if (!email) return [];
+  const ids = Object.values(INVENTARIO_RECURSO);
+  const { data, error } = await sb.from('reserva_recursos').select('id, responsable_email').in('id', ids);
+  if (error) return [];
+  const mios = new Set((data || []).filter(r => (r.responsable_email || '').toLowerCase() === email).map(r => r.id));
+  return Object.entries(INVENTARIO_RECURSO).filter(([, id]) => mios.has(id)).map(([inv]) => inv);
+}
+
+/** Quién es y qué puede: { yo, directivo, jefe, departamento, aulas } o { error } */
 async function perfilDe(sb, sesion) {
   const { data } = await sb.from('profesores')
-    .select('id, nombre, apellidos, departamento, rol').eq('id', sesion.id);
+    .select('id, nombre, apellidos, email, departamento, rol').eq('id', sesion.id);
   const yo = (data || [])[0] || null;
   const directivo = esDirectivo(sesion);
   const jefe = rolesDe(yo).includes('jefe_departamento') && !!yo?.departamento;
+  const aulas = directivo ? [] : await aulasDe(sb, yo);
 
   if (!INVENTARIO_ABIERTO && !entraEnPruebas(sesion.rol)) {
     return { error: 'El módulo de inventario está en pruebas y todavía no está abierto.', status: 403 };
   }
-  if (!directivo && !jefe) {
-    return { error: 'El inventario es para jefes de departamento y el equipo directivo.', status: 403 };
+  if (!directivo && !jefe && !aulas.length) {
+    return { error: 'El inventario es para jefes de departamento, responsables de aulas especiales y el equipo directivo.', status: 403 };
   }
-  return { yo, directivo, jefe, departamento: yo?.departamento || '' };
+  return { yo, directivo, jefe, aulas, departamento: (jefe || directivo) ? (yo?.departamento || '') : '' };
 }
 
-/** ¿Puede tocar este bien? Directivo: todos. Jefe: los de su departamento. */
-const puedeConBien = (p, bien) => p.directivo || (!!bien?.departamento && bien.departamento === p.departamento);
+/**
+ * ¿Puede tocar este bien? Directivo: todos. Jefe: los de su departamento.
+ * Responsable de aula: los del inventario de su aula.
+ */
+const puedeConBien = (p, bien) => p.directivo
+  || (p.jefe && !!bien?.departamento && bien.departamento === p.departamento)
+  || p.aulas.includes(bien?.inventario);
 
 /** Inventarios que existen, con su departamento y cuántos bienes tienen */
 async function listaInventarios(sb) {
@@ -122,10 +142,11 @@ async function listaInventarios(sb) {
 async function misInventarios(sb, p) {
   const { inventarios } = await listaInventarios(sb);
   if (p.directivo) return inventarios;
-  const mios = inventarios.filter(i => i.departamento === p.departamento);
+  const mios = p.jefe ? inventarios.filter(i => i.departamento === p.departamento) : [];
   // Departamento sin bienes todavía (Geografía e Historia): empieza dando altas
-  if (!mios.length) return [{ inventario: p.departamento, departamento: p.departamento, total: 0, en_uso: 0, nuevo: true }];
-  return mios;
+  if (p.jefe && !mios.length) mios.push({ inventario: p.departamento, departamento: p.departamento, total: 0, en_uso: 0, nuevo: true });
+  // Y las aulas especiales de las que es responsable
+  return [...mios, ...inventarios.filter(i => p.aulas.includes(i.inventario))];
 }
 
 async function bienDe(sb, id) {
@@ -161,6 +182,7 @@ export async function GET(request) {
         directivo: p.directivo,
         jefe: p.jefe,
         departamento: p.departamento,
+        aulas: p.aulas,
         nombre: nombreDe(p.yo),
         enPruebas: !INVENTARIO_ABIERTO,
         inventarios: await misInventarios(sb, p),
@@ -173,14 +195,12 @@ export async function GET(request) {
 
       let bienes = await todas(() => sb.from(BIENES).select('*')
         .eq('inventario', inventario).order('hoja').order('orden').order('id'));
-      // El jefe solo recibe lo de su departamento, pida lo que pida
-      if (!p.directivo) {
-        if (bienes.some(b => b.departamento !== p.departamento)) {
-          return Response.json({ error: 'Ese inventario no es de tu departamento' }, { status: 403 });
-        }
-        if (!bienes.length && inventario !== p.departamento) {
-          return Response.json({ error: 'Ese inventario no es de tu departamento' }, { status: 403 });
-        }
+      // Cada uno recibe solo lo suyo, pida lo que pida
+      if (!p.directivo && !p.aulas.includes(inventario)) {
+        const ajeno = !p.jefe
+          || bienes.some(b => b.departamento !== p.departamento)
+          || (!bienes.length && inventario !== p.departamento);
+        if (ajeno) return Response.json({ error: 'Ese inventario no es de tu departamento' }, { status: 403 });
       }
       const revs = await revisionesDe(sb, bienes.map(b => b.id), curso);
       const porBien = Object.fromEntries(revs.map(r => [r.bien_id, r]));
@@ -289,8 +309,9 @@ export async function POST(request) {
       else if (p.directivo) departamento = datos.departamento ? texto(datos.departamento, 100) : null;
       else departamento = p.departamento;   // inventario nuevo de su departamento
 
-      if (!p.directivo && (departamento !== p.departamento || (!muestra?.length && inventario !== p.departamento))) {
-        return Response.json({ error: 'Solo puedes dar de alta en el inventario de tu departamento' }, { status: 403 });
+      const esSuAula = p.aulas.includes(inventario) && !!muestra?.length;
+      if (!p.directivo && !esSuAula && (!p.jefe || departamento !== p.departamento || (!muestra?.length && inventario !== p.departamento))) {
+        return Response.json({ error: 'Solo puedes dar de alta en el inventario de tu departamento o de tu aula' }, { status: 403 });
       }
 
       const { data: ult, error: e2 } = await sb.from(BIENES).select('orden')

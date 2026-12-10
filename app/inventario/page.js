@@ -9,6 +9,8 @@ import InventarioRevision from '@/components/InventarioRevision';
  *
  * Ve solo los bienes de su departamento (lo impone /api/inventario con la
  * sesión firmada) y marca la revisión de cada curso desde el móvil.
+ * El responsable de un aula especial (Aula ATECA, Aula del Futuro, según
+ * «Aulas Diversificadas y Materiales») ve también el inventario de su aula.
  * El equipo directivo también entra y puede elegir cualquier inventario.
  */
 
@@ -39,7 +41,7 @@ export default function Inventario() {
         <div style={{ flex: 1 }}>
           <div style={{ fontWeight: 800, fontSize: 17 }}>Inventario</div>
           <div style={{ fontSize: 12, opacity: 0.85 }}>
-            {datos ? `${datos.departamento || 'Equipo directivo'} · Curso ${datos.curso}` : 'Revisión del material del departamento'}
+            {datos ? `${datos.departamento || (datos.directivo ? 'Equipo directivo' : (datos.aulas || []).join(' · '))} · Curso ${datos.curso}` : 'Revisión del material'}
           </div>
         </div>
         {datos?.enPruebas && (
@@ -59,7 +61,7 @@ export default function Inventario() {
             inventarios={datos.inventarios}
             curso={datos.curso}
             directivo={datos.directivo}
-            inicial={datos.inventarios.find(i => i.departamento === datos.departamento)?.inventario || datos.inventarios[0]?.inventario}
+            inicial={datos.inventarios.find(i => datos.departamento && i.departamento === datos.departamento)?.inventario || datos.inventarios[0]?.inventario}
           />
         )}
       </div>
