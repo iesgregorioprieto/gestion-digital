@@ -17,6 +17,7 @@ import { DEPARTAMENTOS } from '@/lib/sectores';
 import { SECCIONES, tipoDeIncidencia, deducirSeccion } from '@/lib/tiposMantenimiento';
 import InformeConserjes from '@/components/InformeConserjes';
 import InformeProfesional from '@/components/InformeProfesional';
+import EditorAviso from '@/components/EditorAviso';
 import { ivaDe } from '@/lib/iva';
 import AdjuntosCompra, { faltaFactura } from '@/components/AdjuntosCompra';
 
@@ -38,6 +39,12 @@ export function SeccionMantenimiento() {
   const [gruposAbiertos, setGruposAbiertos] = useState({});
   const [pestana, setPestana] = useState('incidencias');
   const [seccionParte, setSeccionParte] = useState('');
+  const [editandoAviso, setEditandoAviso] = useState(null);
+
+  // Tras corregir un aviso se cambia en la lista sin recargarla.
+  function aplicarCambio(id, cambios) {
+    setIncidencias(prev => prev.map(i => (i.id === id ? { ...i, ...cambios } : i)));
+  }
 
   useEffect(() => { cargar(); }, []);
 
@@ -213,6 +220,9 @@ export function SeccionMantenimiento() {
                 </select>
               )}
               {inc.estado !== 'resuelta' && (
+                <button onClick={() => setEditandoAviso(editandoAviso === inc.id ? null : inc.id)} style={{ padding: '7px 12px', borderRadius: 7, border: '1.5px solid #ddd', backgroundColor: '#f8fafc', color: azul, fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>✏️ Corregir</button>
+              )}
+              {inc.estado !== 'resuelta' && (
                 <button onClick={() => cambiarEstado(inc.id, 'resuelta', inc.comentario_secretario || null)} disabled={procesando} style={{ padding: '7px 14px', borderRadius: 7, border: '1.5px solid #6ee7b7', backgroundColor: '#d1fae5', color: '#065f46', fontSize: 13, cursor: 'pointer', fontWeight: 700 }}>✅ Resuelta</button>
               )}
               {inc.estado === 'pendiente' && (
@@ -225,6 +235,9 @@ export function SeccionMantenimiento() {
                 <button onClick={() => eliminar(inc.id)} style={{ padding: '7px 14px', borderRadius: 7, border: '1.5px solid #fca5a5', backgroundColor: '#fee2e2', color: '#991b1b', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>🗑️ Eliminar</button>
               )}
             </div>
+            {editandoAviso === inc.id && (
+              <EditorAviso inc={inc} avisar={mostrarMensaje} onCerrar={() => setEditandoAviso(null)} onGuardado={aplicarCambio} />
+            )}
           </div>
         );
   }
@@ -241,7 +254,7 @@ export function SeccionMantenimiento() {
       </div>
 
       {pestana === 'profesional' ? (
-        <InformeProfesional key={seccionParte || 'sin'} seccionInicial={seccionParte} incidencias={incidencias} onActualizado={cargar} avisar={mostrarMensaje} />
+        <InformeProfesional key={seccionParte || 'sin'} seccionInicial={seccionParte} incidencias={incidencias} onActualizado={cargar} onCambio={aplicarCambio} avisar={mostrarMensaje} />
       ) : pestana === 'conserjes' ? (
         <InformeConserjes incidencias={incidencias} onActualizado={cargar} avisar={mostrarMensaje} />
       ) : (<>

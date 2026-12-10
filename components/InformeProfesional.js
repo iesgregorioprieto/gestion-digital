@@ -11,7 +11,9 @@
  *      hacer y la foto, con casillas «Hecho» / «No se pudo» y espacio
  *      para observaciones.
  *   3. Firmas del profesional y del centro.
- * Con la hoja de vuelta, secretaría marca aquí de golpe las resueltas.
+ * Antes de imprimir, secretaría repasa los avisos y corrige los que
+ * estén en otro oficio o mal situados (✏️). Con la hoja de vuelta,
+ * marca aquí de golpe las resueltas.
  *
  * Solo salen las incidencias sin resolver (pendientes y en proceso).
  * El orden es el del recorrido (edificio → planta → estancia → llegada)
@@ -21,6 +23,7 @@
 import { useState } from 'react';
 import { SECCIONES, tipoDeIncidencia } from '@/lib/tiposMantenimiento';
 import { EDIFICIOS, PLANTAS } from '@/lib/edificios';
+import EditorAviso from '@/components/EditorAviso';
 
 const azul = '#1e3a5f';
 const ESTADO_TXT = { pendiente: 'Pendiente', en_proceso: 'En proceso', resuelta: 'Resuelta' };
@@ -228,7 +231,7 @@ export function imprimirParteProfesional(incidencias, seccionIds, op = {}) {
   return 'ok';
 }
 
-export default function InformeProfesional({ incidencias, onActualizado, avisar, seccionInicial }) {
+export default function InformeProfesional({ incidencias, onActualizado, onCambio, avisar, seccionInicial }) {
   const [seccion, setSeccion] = useState(seccionInicial || '');
   const [empresa, setEmpresa] = useState('');
   const [fechaVisita, setFechaVisita] = useState('');
@@ -236,6 +239,7 @@ export default function InformeProfesional({ incidencias, onActualizado, avisar,
   const [fotos, setFotos] = useState(true);
   const [marcadas, setMarcadas] = useState({});
   const [guardando, setGuardando] = useState(false);
+  const [editando, setEditando] = useState(null);
 
   const conTrabajo = SECCIONES
     .map(sec => ({ sec, n: incidencias.filter(i => i.estado !== 'resuelta' && tipoDeIncidencia(i).id === sec.id).length }))
@@ -245,7 +249,7 @@ export default function InformeProfesional({ incidencias, onActualizado, avisar,
   const listas = visibles.map(id => ({ sec: SECCIONES.find(s => s.id === id), acts: actuacionesDe(incidencias, id) })).filter(l => l.acts.length);
   const nMarcadas = listas.flatMap(l => l.acts).filter(a => marcadas[a.inc.id]).length;
 
-  function elegir(id) { setSeccion(id); setMarcadas({}); }
+  function elegir(id) { setSeccion(id); setMarcadas({}); setEditando(null); }
 
   function imprimir() {
     const r = imprimirParteProfesional(incidencias, visibles, { fotos, empresa: empresa.trim(), fechaVisita, indicaciones: indicaciones.trim() });
@@ -282,7 +286,7 @@ export default function InformeProfesional({ incidencias, onActualizado, avisar,
     border: `1.5px solid ${activo ? azul : '#d1d5db'}`,
     backgroundColor: activo ? azul : 'white', color: activo ? 'white' : '#374151',
   });
-  const campo = { width: '100%', padding: '8px 10px', borderRadius: 7, border: '1.5px solid #ddd', fontSize: 13, boxSizing: 'border-box' };
+  const campo = { width: '100%', padding: '8px 10px', borderRadius: 7, border: '1.5px solid #ddd', fontSize: 13, boxSizing: 'border-box', fontFamily: 'inherit' };
   const caja = { backgroundColor: 'white', borderRadius: 12, padding: 16, marginBottom: 14, boxShadow: '0 1px 4px rgba(0,0,0,0.08)' };
 
   return (
@@ -306,36 +310,15 @@ export default function InformeProfesional({ incidencias, onActualizado, avisar,
           </div>
         )}
 
-        <div style={{ fontWeight: 700, color: azul, marginBottom: 8 }}>2 · Datos del parte <span style={{ fontWeight: 400, color: '#888', fontSize: 12 }}>(opcionales: si los dejas en blanco salen huecos para rellenar a mano)</span></div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10, marginBottom: 10 }}>
-          <div>
-            <label style={{ fontSize: 11, color: '#888', display: 'block', marginBottom: 4 }}>Empresa / profesional</label>
-            <input value={empresa} onChange={e => setEmpresa(e.target.value)} placeholder="Ej.: Cristalería López" style={campo} />
-          </div>
-          <div>
-            <label style={{ fontSize: 11, color: '#888', display: 'block', marginBottom: 4 }}>Fecha de la visita</label>
-            <input type="date" value={fechaVisita} onChange={e => setFechaVisita(e.target.value)} style={campo} />
-          </div>
-        </div>
-        <label style={{ fontSize: 11, color: '#888', display: 'block', marginBottom: 4 }}>Indicaciones para el profesional</label>
-        <textarea value={indicaciones} onChange={e => setIndicaciones(e.target.value)} rows={2} placeholder="Ej.: Pedir las llaves en Conserjería. No trabajar en las aulas con clase; mejor a partir de las 14:30." style={{ ...campo, resize: 'vertical', marginBottom: 10 }} />
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#374151', marginBottom: 14, cursor: 'pointer' }}>
-          <input type="checkbox" checked={fotos} onChange={e => setFotos(e.target.checked)} style={{ width: 18, height: 18 }} />
-          Incluir la foto de cada aviso
-        </label>
-
-        <button onClick={imprimir} disabled={!listas.length} style={{ padding: '11px 18px', borderRadius: 9, border: 'none', backgroundColor: listas.length ? azul : '#9ca3af', color: 'white', fontWeight: 700, fontSize: 14, cursor: listas.length ? 'pointer' : 'default' }}>
-          🖨️ Imprimir parte de trabajo
-        </button>
-        <div style={{ fontSize: 12, color: '#6b7280', marginTop: 6 }}>
-          Sale en A4 vertical. Desde la ventana de imprimir también puedes «Guardar como PDF» para mandarlo por correo.
-        </div>
       </div>
 
       {listas.length > 0 && (
         <div style={caja}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
-            <div style={{ fontWeight: 700, color: azul }}>3 · Con el parte firmado, marca lo que ya está hecho</div>
+            <div>
+              <div style={{ fontWeight: 700, color: azul }}>2 · Repasa los avisos</div>
+              <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>✏️ para cambiar de oficio o corregir el sitio antes de imprimir. Con el parte firmado de vuelta, marca la casilla de lo que ya está hecho.</div>
+            </div>
             <div style={{ display: 'flex', gap: 8 }}>
               <button onClick={() => setMarcadas(Object.fromEntries(listas.flatMap(l => l.acts).map(a => [a.inc.id, true])))} style={{ padding: '6px 12px', borderRadius: 7, border: '1.5px solid #d1d5db', backgroundColor: '#f8fafc', color: azul, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>☑️ Todas</button>
               <button onClick={() => setMarcadas({})} disabled={!nMarcadas} style={{ padding: '6px 12px', borderRadius: 7, border: '1.5px solid #d1d5db', backgroundColor: '#f8fafc', color: '#555', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Quitar</button>
@@ -355,7 +338,8 @@ export default function InformeProfesional({ incidencias, onActualizado, avisar,
                       {cabecera && (
                         <div style={{ fontSize: 12, fontWeight: 700, color: '#475569', margin: '8px 0 2px', paddingLeft: 8, borderLeft: `5px solid ${lugar.color}` }}>📍 {lugar.titulo}</div>
                       )}
-                      <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '8px 6px', borderBottom: '1px solid #f1f5f9', cursor: 'pointer', backgroundColor: marcadas[inc.id] ? '#ecfdf5' : 'transparent', borderRadius: 6 }}>
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, borderBottom: '1px solid #f1f5f9' }}>
+                      <label style={{ flex: 1, display: 'flex', gap: 10, alignItems: 'flex-start', padding: '8px 6px', cursor: 'pointer', backgroundColor: marcadas[inc.id] ? '#ecfdf5' : 'transparent', borderRadius: 6 }}>
                         <input type="checkbox" checked={!!marcadas[inc.id]} onChange={e => setMarcadas(m => ({ ...m, [inc.id]: e.target.checked }))} style={{ width: 20, height: 20, marginTop: 1, flexShrink: 0 }} />
                         <span style={{ width: 26, fontWeight: 800, color: '#64748b', flexShrink: 0 }}>{n}</span>
                         <span style={{ flex: 1, fontSize: 13.5, color: '#333' }}>
@@ -363,6 +347,11 @@ export default function InformeProfesional({ incidencias, onActualizado, avisar,
                           <span style={{ display: 'block', fontSize: 11.5, color: '#888' }}>{fechaCorta(inc.created_at)} · {ESTADO_TXT[inc.estado] || 'Pendiente'}</span>
                         </span>
                       </label>
+                      <button onClick={() => setEditando(editando === inc.id ? null : inc.id)} title="Corregir oficio, sitio o descripción" style={{ marginTop: 6, padding: '5px 10px', borderRadius: 7, border: `1.5px solid ${editando === inc.id ? azul : '#d1d5db'}`, backgroundColor: editando === inc.id ? '#eef2f7' : 'white', color: azul, fontSize: 13, fontWeight: 600, cursor: 'pointer', flexShrink: 0 }}>✏️</button>
+                      </div>
+                      {editando === inc.id && (
+                        <EditorAviso inc={inc} avisar={avisar} onCerrar={() => setEditando(null)} onGuardado={(id, cambios) => { onCambio?.(id, cambios); if ('seccion' in cambios) setMarcadas(m => { const c = { ...m }; delete c[id]; return c; }); }} />
+                      )}
                     </div>
                   );
                 })}
@@ -371,8 +360,37 @@ export default function InformeProfesional({ incidencias, onActualizado, avisar,
           })}
 
           <button onClick={guardarResueltas} disabled={!nMarcadas || guardando} style={{ width: '100%', marginTop: 6, padding: 13, borderRadius: 9, border: 'none', backgroundColor: nMarcadas ? '#059669' : '#9ca3af', color: 'white', fontWeight: 700, fontSize: 15, cursor: nMarcadas ? 'pointer' : 'default' }}>
-            {guardando ? 'Guardando…' : `✅ Marcar ${nMarcadas || ''} como resuelta${nMarcadas === 1 ? '' : 's'}`}
+            {guardando ? 'Guardando…' : `✅ Marcar ${nMarcadas || ''} como resuelta${nMarcadas === 1 ? '' : 's'} (con el parte firmado)`}
           </button>
+        </div>
+      )}
+
+      {listas.length > 0 && (
+        <div style={caja}>
+          <div style={{ fontWeight: 700, color: azul, marginBottom: 8 }}>3 · Datos del parte e imprimir <span style={{ fontWeight: 400, color: '#888', fontSize: 12 }}>(opcionales: si los dejas en blanco salen huecos para rellenar a mano)</span></div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10, marginBottom: 10 }}>
+            <div>
+              <label style={{ fontSize: 11, color: '#888', display: 'block', marginBottom: 4 }}>Empresa / profesional</label>
+              <input value={empresa} onChange={e => setEmpresa(e.target.value)} placeholder="Ej.: Cristalería López" style={campo} />
+            </div>
+            <div>
+              <label style={{ fontSize: 11, color: '#888', display: 'block', marginBottom: 4 }}>Fecha de la visita</label>
+              <input type="date" value={fechaVisita} onChange={e => setFechaVisita(e.target.value)} style={campo} />
+            </div>
+          </div>
+          <label style={{ fontSize: 11, color: '#888', display: 'block', marginBottom: 4 }}>Indicaciones para el profesional</label>
+          <textarea value={indicaciones} onChange={e => setIndicaciones(e.target.value)} rows={2} placeholder="Ej.: Pedir las llaves en Conserjería. No trabajar en las aulas con clase; mejor a partir de las 14:30." style={{ ...campo, resize: 'vertical', marginBottom: 10 }} />
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#374151', marginBottom: 14, cursor: 'pointer' }}>
+            <input type="checkbox" checked={fotos} onChange={e => setFotos(e.target.checked)} style={{ width: 18, height: 18 }} />
+            Incluir la foto de cada aviso
+          </label>
+
+          <button onClick={imprimir} disabled={!listas.length} style={{ padding: '11px 18px', borderRadius: 9, border: 'none', backgroundColor: listas.length ? azul : '#9ca3af', color: 'white', fontWeight: 700, fontSize: 14, cursor: listas.length ? 'pointer' : 'default' }}>
+            🖨️ Imprimir parte de trabajo
+          </button>
+          <div style={{ fontSize: 12, color: '#6b7280', marginTop: 6 }}>
+            Sale en A4 vertical. Desde la ventana de imprimir también puedes «Guardar como PDF» para mandarlo por correo.
+          </div>
         </div>
       )}
     </div>

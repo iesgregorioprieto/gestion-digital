@@ -264,6 +264,30 @@ export async function POST(request) {
       return Response.json({ ok: true, n: (data || []).length });
     }
 
+    // ─── Corregir un aviso de mantenimiento (sección, sitio o texto) ───
+    // Secretaría repasa los avisos antes de sacar el parte para el
+    // profesional: hay compañeros que los ponen en otra sección o no
+    // dicen bien dónde está la avería. Solo equipo directivo.
+    if (accion === 'editar_aviso') {
+      if (!esDirectivo(sesion)) return Response.json({ error: 'sin_permisos' }, { status: 403 });
+      if (tabla !== 'mantenimiento' || !id || !datos) return Response.json({ error: 'Faltan datos' }, { status: 400 });
+      const cambios = {};
+      if ('seccion' in datos) {
+        if (!IDS_SECCION.includes(datos.seccion)) return Response.json({ error: 'Sección no válida' }, { status: 400 });
+        cambios.seccion = datos.seccion;
+      }
+      for (const k of ['estancia', 'ubicacion_exacta', 'descripcion']) {
+        if (k in datos) cambios[k] = String(datos[k] ?? '').trim().slice(0, 1000) || null;
+      }
+      if ('estancia' in cambios && !cambios.estancia) return Response.json({ error: 'Indica el aula o la zona' }, { status: 400 });
+      if ('descripcion' in cambios && !cambios.descripcion) return Response.json({ error: 'La descripción no puede quedar vacía' }, { status: 400 });
+      if (!Object.keys(cambios).length) return Response.json({ error: 'Nada que cambiar' }, { status: 400 });
+      const { data, error } = await supa().from('mantenimiento').update(cambios).eq('id', id).select('id');
+      if (error) return Response.json({ error: error.message }, { status: 500 });
+      if (!(data || []).length) return Response.json({ error: 'No se ha encontrado el aviso' }, { status: 404 });
+      return Response.json({ ok: true, cambios });
+    }
+
     // ─── Cambiar la sección de una incidencia (si el profesor se equivocó) ───
     if (accion === 'cambiar_seccion') {
       if (!esDirectivo(sesion)) return Response.json({ error: 'sin_permisos' }, { status: 403 });

@@ -5,10 +5,10 @@ import { useState, useEffect } from 'react';
 import { reducirImagen } from '@/lib/reducirImagen';
 import { getSupabase } from '@/lib/supabase';
 import { consulta, consultaRpc } from '@/lib/consulta';
-import { SECCIONES, seccionPorId, tipoDeIncidencia } from '@/lib/tiposMantenimiento';
+import { SECCIONES, seccionPorId, tipoDeIncidencia, ZONAS_MANTENIMIENTO } from '@/lib/tiposMantenimiento';
 
 // Zonas comunes que no son un aula del horario
-const ZONAS = ['Pasillo', 'Baños', 'Patio', 'Gimnasio', 'Biblioteca', 'Sala de profesores', 'Conserjería', 'Secretaría', 'Cafetería', 'Escaleras', 'Exterior / fachada'];
+const ZONAS = ZONAS_MANTENIMIENTO;
 
 function sinAcentos(t) {
   return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
