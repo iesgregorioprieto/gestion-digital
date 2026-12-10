@@ -214,17 +214,6 @@ export default function PanelGestion() {
       color: '#4338ca',
     },
     {
-      // En pruebas: solo equipo directivo y PRL (petición #269)
-      id: 'accidentes',
-      emoji: '🚑',
-      titulo: 'Accidentes de trabajo',
-      descripcion: 'Qué hacer ante un accidente de un profesor o de un alumno en dual',
-      href: '/accidentes',
-      bg: '#fef2f2',
-      border: '#fca5a5',
-      color: '#b91c1c',
-    },
-    {
       id: 'copia',
       emoji: '💾',
       titulo: 'Copia de seguridad',

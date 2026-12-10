@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { verificarSesion, esDirectivo, puedePlanos, COOKIE } from '@/lib/sesion';
+import { ACCIDENTES_ABIERTO } from '@/lib/accidentes';
 
 /**
  * PORTERO DEL SERVIDOR
@@ -18,9 +19,9 @@ const SOLO_DIRECTIVOS = [
 ];
 
 // Rutas que ve el equipo directivo y la responsable de PRL
-const DIRECTIVOS_Y_PRL = [
-  '/accidentes',   // en pruebas: de momento no lo ve el claustro (Luis Javier, 10 dic. 2026)
-];
+// Accidentes: mientras esté en pruebas (lib/accidentes.js) solo entran
+// el equipo directivo y la responsable de PRL. Abierto, lo ve el claustro.
+const DIRECTIVOS_Y_PRL = ACCIDENTES_ABIERTO ? [] : ['/accidentes'];
 
 export async function middleware(request) {
   const { pathname } = request.nextUrl;
