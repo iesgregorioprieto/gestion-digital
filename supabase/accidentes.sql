@@ -76,3 +76,16 @@ ON CONFLICT (id) DO UPDATE SET public = false;
 
 -- Comprobación: debe salir una fila con public = false
 SELECT id, public FROM storage.buckets WHERE id = 'accidentes-fotos';
+
+-- ── Ampliación (10 dic. 2026): documentos para tutores de dual ──
+-- Volante firmado y sellado y protocolo de Solimat. Almacén PRIVADO: el
+-- repositorio es público y estos archivos no pueden ir en él. Después de
+-- ejecutar esto, subir a mano los dos PDF a Storage → accidentes-docs con
+-- estos nombres exactos:
+--   volante-asistencia-solimat-dual.pdf
+--   protocolo-solimat-alumnado-practicas-2026-2027.pdf
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('accidentes-docs', 'accidentes-docs', false)
+ON CONFLICT (id) DO UPDATE SET public = false;
+
+SELECT id, public FROM storage.buckets WHERE id = 'accidentes-docs';
