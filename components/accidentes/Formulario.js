@@ -54,19 +54,23 @@ function horaAhora() {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-export default function Formulario({ miFicha, onCreado }) {
-  const [quien, setQuien] = useState('yo');               // 'yo' | 'otro'
+// `inicial`: lo ya contestado en la guía paso a paso { clase, grave, quien, regimen }
+export default function Formulario({ miFicha, onCreado, inicial }) {
+  const empiezaOtro = inicial?.quien === 'otro';
+  const [quien, setQuien] = useState(empiezaOtro ? 'otro' : 'yo');   // 'yo' | 'otro'
   const [profesores, setProfesores] = useState(null);
   const [otroId, setOtroId] = useState('');
-  const [ficha, setFicha] = useState(miFicha);
-  const [d, setD] = useState({
-    clase: 'accidente', grave: false,
-    regimen: miFicha?.regimen || '', nombre: miFicha?.nombre || '', dni: '',
-    departamento: miFicha?.departamento || '', antiguedad_centro: miFicha?.antiguedad_centro ?? '',
-    telefono: miFicha?.telefono || '',
+  const [ficha, setFicha] = useState(empiezaOtro ? null : miFicha);
+  const [d, setD] = useState(() => ({
+    clase: inicial?.clase === 'incidente' ? 'incidente' : 'accidente', grave: !!inicial?.grave,
+    regimen: empiezaOtro ? (['muface', 'solimat'].includes(inicial?.regimen) ? inicial.regimen : '') : (miFicha?.regimen || ''),
+    nombre: empiezaOtro ? '' : (miFicha?.nombre || ''), dni: '',
+    departamento: empiezaOtro ? '' : (miFicha?.departamento || ''),
+    antiguedad_centro: empiezaOtro ? '' : (miFicha?.antiguedad_centro ?? ''),
+    telefono: empiezaOtro ? '' : (miFicha?.telefono || ''),
     fecha: hoyLocal(), hora: horaAhora(), lugar: '', descripcion: '',
     asistencia: '', centro_asistencia: '', baja: 'no_se',
-  });
+  }));
   const [fotos, setFotos] = useState([]);                  // [{ nombre, url }]
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState('');
@@ -100,7 +104,7 @@ export default function Formulario({ miFicha, onCreado }) {
     if (j.ficha) {
       setFicha(j.ficha);
       setD(x => ({ ...x, nombre: j.ficha.nombre, departamento: j.ficha.departamento, antiguedad_centro: j.ficha.antiguedad_centro ?? '',
-                   regimen: j.ficha.regimen || '', telefono: '' }));
+                   regimen: j.ficha.regimen || x.regimen || '', telefono: '' }));
     }
   }
 

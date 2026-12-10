@@ -88,6 +88,7 @@ function Contenido() {
   const [yo, setYo] = useState(null);
   const [error, setError] = useState('');
   const [recarga, setRecarga] = useState(0);
+  const [inicial, setInicial] = useState(null);   // lo contestado en la guía, para el parte
 
   useEffect(() => {
     if (!sessionStorage.getItem('profesor_id')) { window.location.href = '/login'; return; }
@@ -133,9 +134,9 @@ function Contenido() {
 
         {error && <div role="alert" style={{ backgroundColor:'#fef2f2', border:'1px solid #fca5a5', color:'#991b1b', borderRadius:8, padding:'10px 12px', fontWeight:600 }}>{error}</div>}
 
-        {actual === 'que-hacer' && <QueHacer />}
+        {actual === 'que-hacer' && <QueHacer miFicha={yo?.ficha} onNotificar={ini => { setInicial(ini); ir('notificar'); window.scrollTo(0, 0); }} />}
         {actual === 'notificar' && (yo
-          ? <Formulario miFicha={yo.ficha} onCreado={() => setRecarga(n => n + 1)} />
+          ? <Formulario key={JSON.stringify(inicial)} miFicha={yo.ficha} inicial={inicial} onCreado={() => setRecarga(n => n + 1)} />
           : !error && <div style={{ color:'#64748b' }}>Cargando…</div>)}
         {actual === 'mios' && <MisPartes recarga={recarga} />}
         {actual === 'gestion' && yo?.gestiono && <Gestion />}
