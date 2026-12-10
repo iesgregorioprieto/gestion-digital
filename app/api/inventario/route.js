@@ -3,7 +3,7 @@ import { verificarSesion, esDirectivo, COOKIE } from '@/lib/sesion';
 import { claveServidor } from '@/lib/claveServidor';
 import { getCursoActual } from '@/lib/curso';
 import {
-  INVENTARIO_ABIERTO, entraEnPruebas, ESTADOS, INCIDENCIAS, hojasDe, hoyMadrid,
+  INVENTARIO_ABIERTO, entraEnPruebas, ESTADOS, INCIDENCIAS, hojasDe, hoyMadrid, cantidadValida,
 } from '@/lib/inventario';
 
 export const dynamic = 'force-dynamic';
@@ -270,9 +270,15 @@ export async function POST(request) {
       const cantidad = Number(datos.cantidad);
       const fecha = /^\d{4}-\d{2}-\d{2}$/.test(datos.fecha_alta || '') ? datos.fecha_alta : hoy;
       if (!inventario) return Response.json({ error: 'Falta el inventario' }, { status: 400 });
-      if (!hojasDe(inventario).some(h => h.n === hoja)) return Response.json({ error: 'Elige la hoja' }, { status: 400 });
+      let conHoja8 = [];
+      if (hoja === 8) {
+        const { data: h8, error: e0 } = await sb.from(BIENES).select('id').eq('inventario', inventario).eq('hoja', 8).limit(1);
+        if (e0) throw e0;
+        if (h8?.length) conHoja8 = [8];
+      }
+      if (!hojasDe(inventario, conHoja8).some(h => h.n === hoja)) return Response.json({ error: 'Elige la hoja' }, { status: 400 });
       if (!denominacion) return Response.json({ error: 'Escribe la denominación' }, { status: 400 });
-      if (!Number.isInteger(cantidad) || cantidad < 1 || cantidad > 100000) return Response.json({ error: 'La cantidad no es válida' }, { status: 400 });
+      if (!cantidadValida(cantidad)) return Response.json({ error: 'La cantidad no es válida' }, { status: 400 });
       if (fecha > hoy) return Response.json({ error: 'La fecha de alta no puede ser futura' }, { status: 400 });
 
       // Departamento del inventario: el que ya tienen sus bienes
@@ -321,14 +327,15 @@ export async function POST(request) {
       const destino = texto(datos.destino, 300);
       if (estado === 'traspasado' && !destino) return Response.json({ error: 'Indica adónde se ha traspasado' }, { status: 400 });
 
-      const fila = { bien_id: bien.id, curso, estado, destino: estado === 'traspasado' ? destino : null };
-      let r = await sb.from(REVISIONES).upsert([{ ...fila, revisado_por: sesion.id }], { onConflict: 'bien_id,curso' }).select('*');
-      // Si la tabla no tiene la columna de quién revisó, se guarda sin ella
-      if (r.error && /revisado_por/.test(r.error.message || '')) {
-        r = await sb.from(REVISIONES).upsert([fila], { onConflict: 'bien_id,curso' }).select('*');
-      }
-      if (r.error) throw r.error;
-      return Response.json({ ok: true, revision: r.data[0] });
+      const { data, error } = await sb.from(REVISIONES).upsert([{
+        bien_id: bien.id, curso, estado,
+        destino: estado === 'traspasado' ? destino : null,
+        profesor_id: sesion.id,
+        profesor_nombre: nombreDe(p.yo) || null,
+        updated_at: new Date().toISOString(),   // marca de tiempo, no una fecha del calendario
+      }], { onConflict: 'bien_id,curso' }).select('*');
+      if (error) throw error;
+      return Response.json({ ok: true, revision: data[0] });
     }
 
     // ─── Quitar la marca: vuelve a «sin revisar» ───
@@ -341,7 +348,7 @@ export async function POST(request) {
     // ─── Cambiar la dependencia (se movió de aula dentro del dpto.) ───
     if (accion === 'dependencia') {
       const dependencia = texto(datos.dependencia, 200) || null;
-      const { data, error } = await sb.from(BIENES).update({ dependencia }).eq('id', bien.id).select('*');
+      const { data, error } = await sb.from(BIENES).update({ dependencia, updated_at: new Date().toISOString() }).eq('id', bien.id).select('*');
       if (error) throw error;
       return Response.json({ ok: true, bien: data[0] });
     }
@@ -352,7 +359,7 @@ export async function POST(request) {
     if (accion === 'baja') {
       if (!enUso) return Response.json({ error: 'Ese bien ya está dado de baja' }, { status: 400 });
       const n = datos.cantidad_baja === undefined || datos.cantidad_baja === '' ? Number(bien.quedan) : Number(datos.cantidad_baja);
-      if (!Number.isInteger(n) || n < 1 || n > Number(bien.quedan)) {
+      if (!cantidadValida(n, Number(bien.quedan))) {
         return Response.json({ error: `La cantidad de baja debe estar entre 1 y ${bien.quedan}` }, { status: 400 });
       }
       const fecha = /^\d{4}-\d{2}-\d{2}$/.test(datos.fecha_baja || '') ? datos.fecha_baja : hoy;
@@ -363,6 +370,7 @@ export async function POST(request) {
         fecha_baja: fecha,
         motivo_baja: bien.motivo_baja ? `${bien.motivo_baja}; ${motivo}` : motivo,
         cantidad_baja: Number(bien.cantidad_baja || 0) + n,
+        updated_at: new Date().toISOString(),
       }).eq('id', bien.id).select('*');
       if (error) throw error;
       return Response.json({ ok: true, bien: data[0] });
@@ -406,6 +414,7 @@ export async function POST(request) {
         fecha_baja: hoy,
         motivo_baja: bien.motivo_baja ? `${bien.motivo_baja}; ${motivo}` : motivo,
         cantidad_baja: Number(bien.cantidad_baja || 0) + unidades,
+        updated_at: new Date().toISOString(),
       }).eq('id', bien.id).select('*');
       if (e4) {
         // Si no se pudo dar de baja el origen, se deshace el alta para no duplicar

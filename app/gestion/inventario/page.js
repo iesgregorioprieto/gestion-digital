@@ -3,7 +3,7 @@ export const dynamic = 'force-dynamic';
 
 import { useState, useEffect } from 'react';
 import InventarioRevision from '@/components/InventarioRevision';
-import { ESTADOS, INCIDENCIAS, nombreHoja, dadoDeBaja, fechaAlta, fechaCorta, hoyMadrid, HOJAS } from '@/lib/inventario';
+import { ESTADOS, INCIDENCIAS, nombreHoja, dadoDeBaja, fechaAlta, fechaCorta, hoyMadrid, HOJAS, unaLinea } from '@/lib/inventario';
 
 /**
  * INVENTARIO — Secretaría (y equipo directivo)
@@ -297,7 +297,7 @@ function Tramitar({ bienes, curso, inventarios, avisar, onHecho }) {
                   {b.denominacion}
                 </div>
                 <div style={{ fontSize: 12.5, color: '#6b7280' }}>
-                  📍 {b.dependencia || 'sin dependencia'} · {b.quedan} de {b.cantidad} ud.
+                  📍 {unaLinea(b.dependencia) || 'sin dependencia'} · {b.quedan} de {b.cantidad} ud.
                 </div>
                 <div style={{ fontSize: 13, fontWeight: 700, color: est.color, marginTop: 4 }}>
                   {est.emoji} {est.label}{b.revision.destino ? ` → ${b.revision.destino}` : ''}
@@ -323,7 +323,7 @@ function Tramitar({ bienes, curso, inventarios, avisar, onHecho }) {
           <Etiqueta>Motivo</Etiqueta>
           <input value={baja.motivo_baja} onChange={e => setBaja(x => ({ ...x, motivo_baja: e.target.value }))} style={{ ...input, marginBottom: 12 }} />
           <Etiqueta>Cantidad de baja (quedan {baja.bien.quedan})</Etiqueta>
-          <input type="number" min={1} max={baja.bien.quedan} value={baja.cantidad_baja} onChange={e => setBaja(x => ({ ...x, cantidad_baja: e.target.value }))} style={{ ...input, marginBottom: 16 }} />
+          <input type="number" min={0.01} step="any" max={baja.bien.quedan} value={baja.cantidad_baja} onChange={e => setBaja(x => ({ ...x, cantidad_baja: e.target.value }))} style={{ ...input, marginBottom: 16 }} />
           <button onClick={darBaja} disabled={enviando} style={{ ...botonP, width: '100%', padding: 13, backgroundColor: '#9a3412' }}>
             {enviando ? '⏳ Guardando…' : 'Registrar la baja'}
           </button>
@@ -407,7 +407,7 @@ function Exportar({ inventarios, curso, avisar }) {
             margin: { left: 10, right: 10, top: 22, bottom: 20 },
             head: [['Nº orden', 'Denominación', 'Dependencia', 'Cantidad', 'Fecha alta', 'Fecha baja', 'Motivo de la baja', 'Cant. baja', 'Quedan', `Revisión ${curso}`]],
             body: deHoja.map(b => [
-              b.orden, b.denominacion || '', b.dependencia || '', b.cantidad ?? '', fechaAlta(b),
+              b.orden, unaLinea(b.denominacion), unaLinea(b.dependencia), b.cantidad ?? '', fechaAlta(b),
               fechaCorta(b.fecha_baja), b.motivo_baja || '', b.cantidad_baja || '', b.quedan ?? '', revisionTexto(b),
             ]),
             styles: { fontSize: 7.5, cellPadding: 1.4, overflow: 'linebreak', valign: 'top' },
@@ -449,7 +449,7 @@ function Exportar({ inventarios, curso, avisar }) {
         'Fecha baja', 'Motivo de la baja', 'Cantidad de baja', 'Unidades que quedan', `Revisión ${curso}`, 'Observaciones'];
       const esc = v => { const s = String(v ?? ''); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
       const lineas = [cab, ...bienes.map(b => [
-        b.inventario, b.departamento || 'Secretaría', `${b.hoja}. ${nombreHoja(b.hoja)}`, b.orden, b.denominacion, b.dependencia,
+        b.inventario, b.departamento || 'Secretaría', `${b.hoja}. ${nombreHoja(b.hoja)}`, b.orden, unaLinea(b.denominacion), unaLinea(b.dependencia),
         b.cantidad, fechaAlta(b), fechaCorta(b.fecha_baja), b.motivo_baja, b.cantidad_baja || 0, b.quedan, revisionTexto(b), b.observaciones,
       ])].map(f => f.map(esc).join(';'));
       // BOM para que Excel lea bien las tildes; punto y coma como separador (Excel en español)

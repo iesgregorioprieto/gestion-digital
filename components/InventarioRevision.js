@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import {
   HOJAS, nombreHoja, hojasDe, ESTADOS, ORDEN_ESTADOS, INCIDENCIAS,
-  dadoDeBaja, fechaAlta, fechaCorta, hoyMadrid,
+  dadoDeBaja, fechaAlta, fechaCorta, hoyMadrid, unaLinea,
 } from '@/lib/inventario';
 
 /**
@@ -134,7 +134,7 @@ export default function InventarioRevision({ inventarios = [], curso = '', direc
 
   // ── Alta ──
   function abrirAlta() {
-    setAlta({ hoja: hoja || hojasDe(inventario)[0].n, denominacion: '', dependencia: '', cantidad: 1, fecha_alta: hoyMadrid(), observaciones: '' });
+    setAlta({ hoja: hoja || hojasDe(inventario, hojasPresentes)[0].n, denominacion: '', dependencia: '', cantidad: 1, fecha_alta: hoyMadrid(), observaciones: '' });
   }
   async function guardarAlta() {
     if (!alta.denominacion.trim()) return avisar('Escribe la denominación.');
@@ -155,6 +155,7 @@ export default function InventarioRevision({ inventarios = [], curso = '', direc
   const revisados = enUso.filter(b => b.revision && ESTADOS[b.revision.estado]).length;
   const pct = enUso.length ? Math.round(revisados * 100 / enUso.length) : 0;
   const hojasConBienes = HOJAS.filter(h => bienes.some(b => b.hoja === h.n));
+  const hojasPresentes = hojasConBienes.map(h => h.n);
   const actual = inventarios.find(i => i.inventario === inventario);
 
   const visibles = useMemo(() => {
@@ -278,9 +279,9 @@ export default function InventarioRevision({ inventarios = [], curso = '', direc
                         <div style={{ fontSize: 12.5, color: '#6b7280', marginTop: 3, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
                           {!editando ? (
                             <span>
-                              📍 {b.dependencia || <em>sin dependencia</em>}
+                              📍 {unaLinea(b.dependencia) || <em>sin dependencia</em>}
                               {!baja && (
-                                <button onClick={() => setEditDep(t => ({ ...t, [b.id]: b.dependencia || '' }))}
+                                <button onClick={() => setEditDep(t => ({ ...t, [b.id]: unaLinea(b.dependencia) }))}
                                   title="Cambiar dependencia" style={{ ...mini, marginLeft: 4 }}>✏️</button>
                               )}
                             </span>
@@ -352,7 +353,7 @@ export default function InventarioRevision({ inventarios = [], curso = '', direc
 
             <Etiqueta>Hoja *</Etiqueta>
             <select value={alta.hoja} onChange={e => setAlta(a => ({ ...a, hoja: Number(e.target.value) }))} style={{ ...input, marginBottom: 12 }}>
-              {hojasDe(inventario).map(h => <option key={h.n} value={h.n}>{h.n}. {h.label}</option>)}
+              {hojasDe(inventario, hojasPresentes).map(h => <option key={h.n} value={h.n}>{h.n}. {h.label}</option>)}
             </select>
 
             <Etiqueta>Denominación * <span style={{ fontWeight: 400 }}>(con nº de serie si lo tiene)</span></Etiqueta>
@@ -366,7 +367,7 @@ export default function InventarioRevision({ inventarios = [], curso = '', direc
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
               <div>
                 <Etiqueta>Cantidad *</Etiqueta>
-                <input type="number" min={1} value={alta.cantidad} onChange={e => setAlta(a => ({ ...a, cantidad: e.target.value }))} style={input} />
+                <input type="number" min={0.01} step="any" value={alta.cantidad} onChange={e => setAlta(a => ({ ...a, cantidad: e.target.value }))} style={input} />
               </div>
               <div>
                 <Etiqueta>Fecha de alta</Etiqueta>
