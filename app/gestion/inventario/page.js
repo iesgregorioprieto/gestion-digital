@@ -153,8 +153,9 @@ export default function GestionInventario() {
 // ─────────────────────────────────────────────────────────────────────
 function Resumen({ filas, onRecargar, onAbrir }) {
   if (!filas) return <div style={{ textAlign: 'center', color: '#9ca3af', padding: 30 }}>⏳ Calculando…</div>;
-  const pctDe = f => f.en_uso ? Math.round(f.revisados * 100 / f.en_uso) : 100;
-  const orden = [...filas].sort((a, b) => pctDe(a) - pctDe(b) || b.en_uso - a.en_uso);
+  // Sin bienes en uso (aula que empieza de cero): sin %, al final
+  const pctDe = f => f.en_uso ? Math.round(f.revisados * 100 / f.en_uso) : null;
+  const orden = [...filas].sort((a, b) => (pctDe(a) ?? 101) - (pctDe(b) ?? 101) || b.en_uso - a.en_uso);
   const total = filas.reduce((t, f) => {
     for (const k of ['en_uso', 'revisados', 'correcto', 'averiado', 'baja', 'no_esta', 'traspasado']) t[k] += f[k];
     return t;
@@ -196,7 +197,7 @@ function Resumen({ filas, onRecargar, onAbrir }) {
                 {['correcto', 'averiado', 'baja', 'no_esta', 'traspasado'].map(k => (
                   <td key={k} style={{ ...tdN, color: f[k] ? ESTADOS[k].color : '#d1d5db', fontWeight: f[k] ? 700 : 400 }}>{f[k]}</td>
                 ))}
-                <td style={td}><Barra pct={pctDe(f)} /></td>
+                <td style={td}>{pctDe(f) === null ? <span style={{ color: '#9ca3af', fontSize: 12.5 }}>Sin bienes todavía</span> : <Barra pct={pctDe(f)} />}</td>
               </tr>
             ))}
           </tbody>
@@ -339,7 +340,7 @@ function Tramitar({ bienes, curso, inventarios, avisar, onHecho }) {
           <Etiqueta>Inventario de destino</Etiqueta>
           <select value={traspaso.inventario_destino} onChange={e => setTraspaso(x => ({ ...x, inventario_destino: e.target.value }))} style={{ ...input, marginBottom: 10 }}>
             <option value="">— Elige —</option>
-            {inventarios.filter(i => i.inventario !== traspaso.bien.inventario && i.total > 0).map(i => (
+            {inventarios.filter(i => i.inventario !== traspaso.bien.inventario && (i.total > 0 || i.nuevo)).map(i => (
               <option key={i.inventario} value={i.inventario}>{i.inventario} · {i.departamento || 'Secretaría'}</option>
             ))}
           </select>

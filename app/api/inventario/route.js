@@ -3,7 +3,7 @@ import { verificarSesion, esDirectivo, COOKIE } from '@/lib/sesion';
 import { claveServidor } from '@/lib/claveServidor';
 import { getCursoActual } from '@/lib/curso';
 import {
-  INVENTARIO_ABIERTO, entraEnPruebas, ESTADOS, INCIDENCIAS, hojasDe, hoyMadrid, cantidadValida, INVENTARIO_RECURSO,
+  INVENTARIO_ABIERTO, entraEnPruebas, ESTADOS, INCIDENCIAS, hojasDe, hoyMadrid, cantidadValida, INVENTARIO_RECURSO, esInventarioDeAula,
 } from '@/lib/inventario';
 
 export const dynamic = 'force-dynamic';
@@ -134,6 +134,11 @@ async function listaInventarios(sb) {
     if (Number(b.quedan) > 0) inv.en_uso++;
     if (!inv.departamento && b.departamento) inv.departamento = b.departamento;
     mapa.set(b.inventario, inv);
+  }
+  // Aulas especiales sin inventario anterior (Aula de Emprendimiento): salen
+  // vacías para que su responsable o Secretaría empiecen dando altas
+  for (const nombre of Object.keys(INVENTARIO_RECURSO)) {
+    if (!mapa.has(nombre)) mapa.set(nombre, { inventario: nombre, departamento: null, total: 0, en_uso: 0, nuevo: true });
   }
   return { inventarios: [...mapa.values()].sort((a, b) => a.inventario.localeCompare(b.inventario, 'es')), filas };
 }
@@ -306,10 +311,11 @@ export async function POST(request) {
       if (e1) throw e1;
       let departamento;
       if (muestra?.length) departamento = muestra[0].departamento;
+      else if (esInventarioDeAula(inventario)) departamento = null;   // aula especial que empieza de cero
       else if (p.directivo) departamento = datos.departamento ? texto(datos.departamento, 100) : null;
       else departamento = p.departamento;   // inventario nuevo de su departamento
 
-      const esSuAula = p.aulas.includes(inventario) && !!muestra?.length;
+      const esSuAula = p.aulas.includes(inventario);
       if (!p.directivo && !esSuAula && (!p.jefe || departamento !== p.departamento || (!muestra?.length && inventario !== p.departamento))) {
         return Response.json({ error: 'Solo puedes dar de alta en el inventario de tu departamento o de tu aula' }, { status: 403 });
       }
@@ -405,7 +411,7 @@ export async function POST(request) {
 
       const { data: muestra, error: e1 } = await sb.from(BIENES).select('departamento').eq('inventario', destinoInv).limit(1);
       if (e1) throw e1;
-      if (!muestra?.length) return Response.json({ error: 'No existe ese inventario de destino' }, { status: 400 });
+      if (!muestra?.length && !esInventarioDeAula(destinoInv)) return Response.json({ error: 'No existe ese inventario de destino' }, { status: 400 });
 
       const { data: ult, error: e2 } = await sb.from(BIENES).select('orden')
         .eq('inventario', destinoInv).eq('hoja', bien.hoja).order('orden', { ascending: false }).limit(1);
@@ -415,7 +421,7 @@ export async function POST(request) {
       // 1) Alta en el destino
       const { data: nuevo, error: e3 } = await sb.from(BIENES).insert([{
         inventario: destinoInv,
-        departamento: muestra[0].departamento,
+        departamento: muestra?.length ? muestra[0].departamento : null,
         hoja: bien.hoja,
         orden: Number(ult?.[0]?.orden || 0) + 1,
         denominacion: bien.denominacion,
