@@ -247,6 +247,20 @@ export default function PanelProfesor() {
       color: '#0369a1', bg: '#f0f9ff', border: '#7dd3fc',
     },
     {
+      // Para todo el claustro (qué hacer y notificar); dentro, gestión e
+      // informes para PRL y equipo directivo. En pruebas mientras
+      // ACCIDENTES_ABIERTO sea false: solo PRL y equipo directivo.
+      id: 'accidentes',
+      emoji: '🚑',
+      titulo: 'Accidentes de trabajo',
+      descripcion: 'Qué hacer ante un accidente de un profesor o de un alumno en dual',
+      href: '/accidentes',
+      disponible: true,
+      roles: ['todos'],
+      oculto: !(ACCIDENTES_ABIERTO || gestionaAccidentes(roles, rolGestion)),
+      color: '#b91c1c', bg: '#fef2f2', border: '#fca5a5',
+    },
+    {
       id: 'eventos',
       emoji: '🗓️',
       titulo: 'Calendario',
@@ -311,20 +325,6 @@ export default function PanelProfesor() {
       roles: ['responsable_prl'],
       oculto: !roles.includes('responsable_prl'),
       color: '#4338ca', bg: '#eef2ff', border: '#c7d2fe',
-    },
-    {
-      // Para todo el claustro (qué hacer y notificar); dentro, gestión e
-      // informes para PRL y equipo directivo. En pruebas mientras
-      // ACCIDENTES_ABIERTO sea false: solo PRL y equipo directivo.
-      id: 'accidentes',
-      emoji: '🚑',
-      titulo: 'Accidentes de trabajo',
-      descripcion: 'Qué hacer ante un accidente de un profesor o de un alumno en dual',
-      href: '/accidentes',
-      disponible: true,
-      roles: ['todos'],
-      oculto: !(ACCIDENTES_ABIERTO || gestionaAccidentes(roles, rolGestion)),
-      color: '#b91c1c', bg: '#fef2f2', border: '#fca5a5',
     },
     {
       id: 'tutorias',
