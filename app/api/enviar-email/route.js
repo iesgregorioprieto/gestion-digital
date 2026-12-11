@@ -992,17 +992,24 @@ export async function POST(request) {
       } else {
         const ok = datos.resultado === 'autorizada';
         color = ok ? '#166534' : '#991b1b';
-        subject = ok ? '✅ Comisión de servicio autorizada: registra la ausencia' : '❌ Tu comisión de servicio ha sido denegada';
+        const auto = ok && datos.ausencia_auto;   // #268: la ausencia ya se creó sola
+        subject = !ok ? '❌ Tu comisión de servicio ha sido denegada'
+          : auto ? '✅ Comisión de servicio autorizada: deja las tareas a tus grupos'
+          : '✅ Comisión de servicio autorizada: registra la ausencia';
         cuerpo = ok
           ? `<h2 style="color:${color};margin:0 0 12px">Comisión de servicio autorizada</h2>
              <p>La dirección del centro ha <strong>autorizado</strong> tu comisión de servicio.</p>${tabla}
              ${caja('Observaciones de la dirección:', datos.motivo, true)}
              <div style="background:#fffbeb;border:2px solid #f59e0b;border-radius:8px;padding:16px;margin:18px 0">
                <div style="font-weight:bold;font-size:15px;color:#78350f;margin-bottom:10px">Ahora tienes que hacer dos cosas:</div>
-               <div style="margin-bottom:8px"><strong>1. Registrar la ausencia en APrieto</strong>, para que se cubran tus clases y dejes las tareas a tus grupos. Con el botón de abajo el formulario sale ya rellenado.</div>
+               ${auto
+                 ? '<div style="margin-bottom:8px"><strong>1. Dejar las tareas a tus grupos.</strong> Tu ausencia ya está registrada sola en APrieto y las guardias de tus clases se cubren solas: solo tienes que entrar en Mis ausencias y escribir las tareas.</div>'
+                 : '<div style="margin-bottom:8px"><strong>1. Registrar la ausencia en APrieto</strong>, para que se cubran tus clases y dejes las tareas a tus grupos. Con el botón de abajo el formulario sale ya rellenado.</div>'}
                <div><strong>2. Descargar el impreso</strong> con la autorización desde el módulo de Comisiones de servicio, para firmarlo y entregarlo en Secretaría.</div>
              </div>
-             ${boton('1. Registrar la ausencia', `/ausencias?comision=${encodeURIComponent(datos.id_solicitud || '')}`, color)}
+             ${auto
+               ? boton('1. Dejar las tareas', '/ausencias', color)
+               : boton('1. Registrar la ausencia', `/ausencias?comision=${encodeURIComponent(datos.id_solicitud || '')}`, color)}
              ${boton('2. Ver el impreso', `/comisiones/impreso?id=${encodeURIComponent(datos.id_solicitud || '')}`, '#0e7490')}`
           : `<h2 style="color:${color};margin:0 0 12px">Comisión de servicio denegada</h2>
              <p>${e(datos.quien)} ha denegado tu solicitud.</p>${caja('Motivo:', datos.motivo, false)}${tabla}

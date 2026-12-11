@@ -729,7 +729,7 @@ export async function POST(request) {
         const { data: exAnt } = await supa().from('ausencias').select('datos_extra').eq('id', id);
         const ant = (exAnt || [])[0]?.datos_extra || {};
         const enlace = {};
-        for (const k of ['actividad_id', 'horas_actividad', 'dld_id']) if (ant[k] !== undefined) enlace[k] = ant[k];
+        for (const k of ['actividad_id', 'horas_actividad', 'dld_id', 'comision_id']) if (ant[k] !== undefined) enlace[k] = ant[k];
         if (Object.keys(enlace).length) cambios.datos_extra = { ...(cambios.datos_extra || {}), ...enlace };
       }
 

@@ -5,6 +5,7 @@ import { enviarAviso, correosDe } from '@/lib/notificaciones';
 import { coincidenciasEnServidor } from '@/lib/coincidenciasEventos';
 import { cursoPorFecha } from '@/lib/curso';
 import { departamentoASector, esSectorFP } from '@/lib/sectores';
+import { sincronizarAusenciaComision } from '@/lib/ausenciasActividad';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,9 +19,12 @@ export const dynamic = 'force-dynamic';
  *      (o la deniega con motivo                 → estado 'denegada_jefe')
  *   3. El director la autoriza                  → estado 'autorizada'
  *      (o la deniega con motivo                 → estado 'denegada_director')
- *   4. Autorizada: el profesor registra la ausencia (para que se cubran
- *      sus grupos), descarga el impreso con la autorización y Secretaría
- *      recibe el aviso con el importe estimado de dietas y gastos.
+ *   4. Autorizada: se crea sola su ausencia y con ella las guardias de
+ *      sus grupos (#268, 11/12/2026; ver sincronizarAusenciaComision),
+ *      el profesor deja las tareas y descarga el impreso con la
+ *      autorización, y Secretaría recibe el aviso con el importe
+ *      estimado de dietas y gastos. Si deja de estar autorizada, la
+ *      ausencia se borra sola.
  *
  * El paso 2 es SOLO para los departamentos de FP. ESO y Bachillerato van
  * directas al director; también los jefes de departamento y los de un
@@ -331,6 +335,9 @@ export async function POST(request) {
       }).eq('id', id).eq('estado', s.estado).select('*');
       if (!act?.length) return Response.json({ error: 'La solicitud ha cambiado. Recarga.' }, { status: 409 });
 
+      // Ya no va: fuera la ausencia que se creó sola (y sus guardias)
+      const sync = s.estado === 'autorizada' ? await sincronizarAusenciaComision(sb, request, id) : null;
+
       try {
         if (['pendiente_director', 'autorizada'].includes(s.estado)) {
           const destinos = await correosDe(sb, 'director');
@@ -342,7 +349,7 @@ export async function POST(request) {
         console.error('[comisiones] retirar:', e?.message);
       }
 
-      const aviso = s.ausencia_id
+      const aviso = s.ausencia_id && !sync?.borrada
         ? 'Ya tenías registrada la ausencia de esta comisión: bórrala en Ausencias si no vas a faltar.'
         : null;
       return Response.json({ ok: true, aviso });
@@ -419,18 +426,25 @@ export async function POST(request) {
       if (error) return Response.json({ error: error.message }, { status: 500 });
       if (!act?.length) return Response.json({ error: 'La solicitud ha cambiado mientras la mirabas. Recarga.' }, { status: 409 });
 
+      // Autorizada: su ausencia y sus guardias se crean solas (#268)
+      const sync = decision === 'autorizada' ? await sincronizarAusenciaComision(sb, request, id) : null;
+
       const prof = await fichaDe(sb, s.profesor_id);
       try {
         if (prof?.email) {
           await enviarAviso('cs_resuelta', [prof.email], {
             ...datosCorreo(act[0], prof), resultado: decision, quien: 'la dirección del centro', motivo, id_solicitud: act[0].id,
+            ausencia_auto: !!sync?.ausencia_id,
           });
         }
         if (decision === 'autorizada') await avisarSecretaria(sb, act[0], prof);
       } catch (e) {
         console.error('[comisiones] aviso tras director:', e?.message);
       }
-      return Response.json({ ok: true, solicitud: act[0] });
+      const aviso = sync?.conflicto
+        ? 'Autorizada. No se ha podido crear sola su ausencia porque ya tiene otra esos días: tendrá que ajustarla en Ausencias.'
+        : null;
+      return Response.json({ ok: true, solicitud: { ...act[0], ausencia_id: sync?.ausencia_id || act[0].ausencia_id }, aviso });
     }
 
     // ─── El director cambia el estado (corregir, revocar, reabrir) ───
@@ -473,6 +487,10 @@ export async function POST(request) {
       if (error) return Response.json({ error: error.message }, { status: 500 });
       if (!act?.length) return Response.json({ error: 'La solicitud ha cambiado mientras la mirabas. Recarga.' }, { status: 409 });
 
+      // Entra o sale de «autorizada»: se crea o se borra su ausencia (#268)
+      const sync = (nuevo === 'autorizada' || s.estado === 'autorizada')
+        ? await sincronizarAusenciaComision(sb, request, id) : null;
+
       try {
         if (nuevo === 'pendiente_jefe') {
           await enviarAviso('cs_jefe', jefes.map(j => j.email), { ...datosCorreo(act[0], prof), limite: act[0].jefe_limite });
@@ -482,6 +500,7 @@ export async function POST(request) {
             await enviarAviso('cs_resuelta', [prof.email], {
               ...datosCorreo(act[0], prof), resultado: nuevo === 'autorizada' ? 'autorizada' : 'denegada',
               quien: 'la dirección del centro', motivo, id_solicitud: act[0].id,
+              ausencia_auto: !!sync?.ausencia_id,
             });
           } else {
             await enviarAviso('cs_cambio', [prof.email], {
@@ -499,8 +518,10 @@ export async function POST(request) {
         console.error('[comisiones] aviso cambio de estado:', e?.message);
       }
 
-      const aviso = s.estado === 'autorizada' && s.ausencia_id && nuevo !== 'autorizada'
+      const aviso = s.estado === 'autorizada' && s.ausencia_id && nuevo !== 'autorizada' && !sync?.borrada
         ? 'Ojo: ya tenía una ausencia registrada por esta comisión. Revísala en Gestión de ausencias.'
+        : sync?.conflicto
+        ? 'No se ha podido crear sola su ausencia porque ya tiene otra esos días: tendrá que ajustarla en Ausencias.'
         : null;
       return Response.json({ ok: true, solicitud: act[0], aviso });
     }

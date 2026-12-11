@@ -178,7 +178,7 @@ export default function Comisiones() {
     const concedida = s.estado === 'autorizada';
     const pregunta = concedida
       ? `¿Anular la comisión de servicio del ${fmtFecha(s.fecha_inicio)}? Ya estaba autorizada: se avisará a la dirección y a Secretaría.`
-        + (s.ausencia_id ? '\n\nOjo: ya registraste la ausencia. Tendrás que borrarla en Ausencias.' : '')
+        + (s.ausencia_id ? '\n\nSu ausencia y sus guardias se quitan solas.' : '')
       : `¿Retirar la solicitud del ${fmtFecha(s.fecha_inicio)}?`;
     if (!confirm(pregunta)) return;
     const motivo = concedida ? (prompt('Motivo (opcional): por qué la anulas', '') ?? null) : '';
@@ -193,10 +193,11 @@ export default function Comisiones() {
 
   async function resolver(accion, s, decision, motivo) {
     try {
-      await post(accion, s.id, { decision, motivo });
+      const d = await post(accion, s.id, { decision, motivo });
       await cargar();
-      const txt = { aprobada: 'Aprobada y enviada a dirección.', autorizada: 'Comisión autorizada. Se ha avisado al profesor y a Secretaría.', denegada: 'Solicitud denegada. Se ha avisado al profesor.' };
-      avisar('✅ ' + (txt[decision] || 'Guardado.'), 'ok');
+      const txt = { aprobada: 'Aprobada y enviada a dirección.', autorizada: 'Comisión autorizada. Su ausencia y sus guardias se han creado solas, y se ha avisado al profesor y a Secretaría.', denegada: 'Solicitud denegada. Se ha avisado al profesor.' };
+      if (d?.aviso) avisar('⚠️ ' + d.aviso);
+      else avisar('✅ ' + (txt[decision] || 'Guardado.'), 'ok');
       return true;
     } catch (e) {
       avisar(e.message);
@@ -270,7 +271,7 @@ export default function Comisiones() {
               Pide aquí la comisión de servicio para el seguimiento de la FCT o visitas a empresas.
               {' '}<strong>Las actividades extraescolares y complementarias no la necesitan</strong>: basta con que dirección autorice la actividad con sus acompañantes.
               {' '}La autoriza el director{deFP ? ', después de aprobarla tu jefe de departamento' : ''}.
-              {' '}<strong>Cuando esté autorizada</strong>, registra la ausencia y descarga el impreso para Secretaría.
+              {' '}<strong>Cuando esté autorizada</strong>, tu ausencia se registra sola y se cubren tus clases con guardias: tú solo dejas las tareas a tus grupos y descargas el impreso para Secretaría.
             </div>
 
             {mias.length === 0 ? (
@@ -297,7 +298,9 @@ export default function Comisiones() {
                   }}>Registrar la ausencia →</a>
                 )}
                 {s.estado === 'autorizada' && s.ausencia_id && (
-                  <div style={{ marginTop: 8, fontSize: 12.5, color: VERDE, fontWeight: 600 }}>✓ Ausencia registrada</div>
+                  <div style={{ marginTop: 8, fontSize: 12.5, color: VERDE, fontWeight: 600 }}>
+                    ✓ Ausencia registrada: tus clases las cubre la guardia. <a href="/ausencias" style={{ color: VERDE }}>Deja las tareas →</a>
+                  </div>
                 )}
               </Tarjeta>
             ))}
@@ -400,7 +403,7 @@ export default function Comisiones() {
                 : perfil.soyJefe
                 ? 'Como eres jefe de departamento, tu solicitud va directamente al director.'
                 : 'Tu solicitud llegará primero a tu jefe de departamento y, si la aprueba, al director.'}
-              {' '}No registres la ausencia hasta que esté autorizada.
+              {' '}Cuando la autorice, tu ausencia se registrará sola y se cubrirán tus clases con guardias.
             </div>
 
             <button onClick={enviar} disabled={enviando} style={{ ...boton, width: '100%', opacity: enviando ? 0.6 : 1 }}>
