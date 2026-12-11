@@ -11,9 +11,14 @@
  * Intro para ir, Esc para cerrar.
  */
 import { useEffect, useRef, useState } from 'react';
-import { buscar } from '@/lib/buscador';
+import { buscar, listar } from '@/lib/buscador';
 
-export default function Buscador({ color = '#1e6b2e' }) {
+/**
+ * 'seccion' — si se indica (el panel del profesor pone «Módulos»), solo
+ * busca en esa sección y, al pinchar sin escribir, enseña el listado
+ * sencillo de módulos. Sin ella (panel de Gestión) busca en todo.
+ */
+export default function Buscador({ color = '#1e6b2e', seccion = null }) {
   const [texto, setTexto] = useState('');
   const [abierto, setAbierto] = useState(false);
   const [marcado, setMarcado] = useState(0);
@@ -45,7 +50,9 @@ export default function Buscador({ color = '#1e6b2e' }) {
     return () => { window.removeEventListener('keydown', tecla); document.removeEventListener('mousedown', fuera); };
   }, []);
 
-  const resultados = buscar(texto, perfil);
+  const resultados = texto.trim()
+    ? buscar(texto, perfil, seccion ? 30 : 8, seccion)
+    : (seccion ? listar(perfil, seccion) : []);
   const ir = d => { if (d) window.location.href = d.href; };
 
   const alTeclear = e => {
@@ -84,11 +91,12 @@ export default function Buscador({ color = '#1e6b2e' }) {
         )}
       </div>
 
-      {abierto && texto.trim() && (
+      {abierto && (texto.trim() || seccion) && (
         <div role="listbox" style={{
           position: 'absolute', top: '100%', left: 0, right: 0, marginTop: 6, zIndex: 50,
           backgroundColor: 'white', borderRadius: 12, border: '1.5px solid #e5e7eb',
-          boxShadow: '0 8px 24px rgba(0,0,0,0.12)', overflow: 'hidden',
+          boxShadow: '0 8px 24px rgba(0,0,0,0.12)', overflowX: 'hidden', overflowY: 'auto',
+          maxHeight: '60vh',
         }}>
           {resultados.length === 0 ? (
             <div style={{ padding: '14px 16px', fontSize: 13.5, color: '#666' }}>

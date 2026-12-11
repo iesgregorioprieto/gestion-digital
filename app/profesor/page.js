@@ -609,7 +609,7 @@ export default function PanelProfesor() {
         </div>
 
         {/* BUSCADOR (petición de José María, 03/12/2026) */}
-        <Buscador color={verde} />
+        <Buscador color={verde} seccion="Módulos" />
 
         {/* BARRA MI HORARIO */}
         <div style={{
