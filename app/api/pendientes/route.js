@@ -310,6 +310,38 @@ export async function GET(request) {
         enlace: '/gestion/incidencias',
       });
     }),
+    // ── SECRETARIO: solicitudes de compra sin revisar ───────────────
+    // Petición de Luis Javier (11/12/2026): no se enteraba de cuándo
+    // pedían algo. Se queda aquí mientras haya alguna en «pendiente».
+    esSecretario && bloque('compras', async () => {
+      const { data } = await c.from('compras').select('id, created_at').eq('estado', 'pendiente')
+        .order('created_at', { ascending: true });
+      const lista = data || [];
+      if (!lista.length) return;
+      const antigua = String(lista[0].created_at || '').slice(0, 10);
+      tareas.push({
+        id: 'compras', icono: '🛒',
+        texto: `${lista.length} solicitud${lista.length !== 1 ? 'es' : ''} de compra por revisar`,
+        detalle: antigua ? `La más antigua, del ${fechaCorta(antigua)}` : '',
+        enlace: '/gestion/compras',
+      });
+    }),
+
+    // ── SECRETARIO: incidencias de mantenimiento nuevas ─────────────
+    // Solo las que nadie ha tocado aún (las «en proceso» ya se conocen).
+    esSecretario && bloque('mantenimiento', async () => {
+      const { data } = await c.from('mantenimiento').select('id, created_at').eq('estado', 'pendiente')
+        .order('created_at', { ascending: true });
+      const lista = data || [];
+      if (!lista.length) return;
+      const nuevasHoy = lista.filter(i => String(i.created_at || '').slice(0, 10) === hoy).length;
+      tareas.push({
+        id: 'mantenimiento', icono: '🔧',
+        texto: `${lista.length} incidencia${lista.length !== 1 ? 's' : ''} de mantenimiento sin atender`,
+        detalle: nuevasHoy ? `${nuevasHoy} nueva${nuevasHoy !== 1 ? 's' : ''} hoy` : '',
+        enlace: '/gestion/mantenimiento',
+      });
+    }),
   ].filter(Boolean));
 
   // Lo urgente, arriba
