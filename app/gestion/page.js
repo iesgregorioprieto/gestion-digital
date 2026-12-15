@@ -5,6 +5,7 @@ import { useState, useEffect } from 'react';
 import { getSupabase } from '@/lib/supabase';
 import Buscador from '@/components/Buscador';
 import { INVENTARIO_ABIERTO, entraEnPruebas } from '@/lib/inventario';
+import { PRESUPUESTOS_ABIERTO } from '@/lib/presupuestos';
 const azul = '#1a3a6b';
 const verde = '#1e6b2e';
 
@@ -182,6 +183,18 @@ export default function PanelGestion() {
       border: '#fdba74',
       color: '#7c2d12',
       enPruebas: !INVENTARIO_ABIERTO,
+    },
+    // En pruebas hasta que se abra (lib/presupuestos.js): aquí solo entra el equipo directivo
+    {
+      id: 'presupuestos',
+      emoji: '💶',
+      titulo: 'Presupuestos y Erasmus',
+      descripcion: 'Lo que queda a cada departamento y a cada proyecto Erasmus, con los datos de GECE',
+      href: '/gestion/presupuestos',
+      bg: '#f0fdfa',
+      border: '#5eead4',
+      color: '#115e59',
+      enPruebas: !PRESUPUESTOS_ABIERTO,
     },
     {
       id: 'datos',

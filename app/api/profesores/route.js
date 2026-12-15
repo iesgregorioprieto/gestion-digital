@@ -121,6 +121,18 @@ export async function POST(request) {
         if (!limpio.rol.includes('profesor')) limpio.rol.unshift('profesor');
       }
 
+      // Un jefe de departamento no se cambia de departamento él mismo: vería
+      // el presupuesto y el inventario de otro. Se lo cambia el equipo
+      // directivo en Personal. Si no tenía ninguno, sí puede ponerlo.
+      if ('departamento' in limpio) {
+        const { data: ya, error: errorYa } = await supa().from('profesores').select('rol, departamento').eq('id', sesion.id);
+        if (errorYa) return Response.json({ error: errorYa.message }, { status: 500 });
+        const f = (ya || [])[0];
+        if (Array.isArray(f?.rol) && f.rol.includes('jefe_departamento') && f.departamento && limpio.departamento !== f.departamento) {
+          return Response.json({ error: 'Como jefe/a de departamento no puedes cambiarte de departamento. Pídeselo a Secretaría.' }, { status: 403 });
+        }
+      }
+
       // Si su antigüedad sale de la hoja de servicios, no se toca a mano:
       // para cambiarla hay que subir una hoja nueva.
       const { data: actual } = await supa().from('profesores').select('servicios_origen').eq('id', sesion.id);

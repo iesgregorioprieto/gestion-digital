@@ -11,6 +11,7 @@ import AvisoCuadrante from '@/components/AvisoCuadrante';
 import TareasPendientes from '@/components/TareasPendientes';
 import Buscador from '@/components/Buscador';
 import { INVENTARIO_ABIERTO } from '@/lib/inventario';
+import { PRESUPUESTOS_ABIERTO } from '@/lib/presupuestos';
 import { ACCIDENTES_ABIERTO, gestionaAccidentes } from '@/lib/accidentes';
 import ValoracionModulo from '@/components/ValoracionModulo';
 
@@ -312,6 +313,19 @@ export default function PanelProfesor() {
       soloJefeDepartamento: true,
       oculto: !INVENTARIO_ABIERTO,   // en pruebas hasta la reunión del equipo directivo
       color: '#7c2d12', bg: '#fff7ed', border: '#fdba74',
+    },
+    {
+      // Jefes de departamento (su presupuesto), coordinadores de Erasmus
+      // (los proyectos) y equipo directivo. Al resto no le sale.
+      id: 'presupuestos',
+      emoji: '💶',
+      titulo: 'Presupuestos y Erasmus',
+      descripcion: 'Consulta lo que queda del presupuesto de tu departamento o de los proyectos Erasmus',
+      href: '/presupuestos',
+      disponible: true,
+      roles: ['jefe_departamento', 'coordinador_erasmus', 'director', 'secretario', 'jefe_estudios'],
+      oculto: !PRESUPUESTOS_ABIERTO,   // en pruebas hasta que lo abra Luis Javier
+      color: '#115e59', bg: '#f0fdfa', border: '#5eead4',
     },
     {
       // Responsable de Prevención de Riesgos Laborales (sugerencia #271).
