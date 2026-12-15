@@ -437,7 +437,7 @@ export default function PanelBajas() {
     if (!confirm(
       `¿${titular.nombre} ${titular.apellidos} se incorpora el ${fechaLarga(fechaAlta)}?\n\n` +
       (cadena.length > 1
-        ? `${cadena.map(nombreDe).join(' y ')} dejan de sustituirle: el horario vuelve al titular y se cierran también sus bajas.`
+        ? `${cadena.map(nombreDe).join(' y ')} dejan de sustituirle: el horario vuelve al titular se cierran también sus bajas y quedan desactivados.`
         : sustituto
         ? `${sustituto.nombre} ${sustituto.apellidos} dejará de tener su horario (vuelve al titular) y quedará desactivado.`
         : `Sus grupos dejarán de salir en el cuadrante de guardias.`)
@@ -467,7 +467,7 @@ export default function PanelBajas() {
         const rs = await fetch('/api/profesores', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ accion: 'baja', id: s.id,
-            datos: { titular_id: null, estado: 'inactivo',
+            datos: { titular_id: null,
               ...(s.en_baja ? { en_baja: false, tipo_baja: null, sustituto_id: null } : {}) } }),
         });
         if (!rs.ok) throw new Error(`no se pudo desligar a ${nombreDe(s)}`);
@@ -516,6 +516,24 @@ export default function PanelBajas() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fecha: hoyISO() }),
       }).catch(() => {});
+
+      // El sustituto se va del centro: su ficha queda inactiva (no se borra,
+      // conserva su historial). Si vuelve, se le reactiva en Personal. Va al
+      // final y aparte: si fallara, el titular ya está incorporado.
+      const sinDesactivar = [];
+      for (const s of cadena) {
+        const rd2 = await fetch('/api/profesores', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ accion: 'cambiar_estado', id: s.id, datos: { estado: 'inactivo' } }),
+        }).catch(() => null);
+        if (!rd2?.ok) sinDesactivar.push(nombreDe(s));
+      }
+      if (sinDesactivar.length) {
+        aviso(`Titular incorporado con su horario, pero no se ha podido desactivar a ${sinDesactivar.join(' y ')}: hazlo en Personal.`, 'error');
+        await cargar();
+        setTrabajando(false);
+        return;
+      }
 
       aviso(`Titular incorporado. Recupera su horario (${dev.devueltos || 0} horas)` +
         (sustituto ? ` y se le suman ${dev.guardiasAcreditadas || 0} guardias que ${cadena.length > 1 ? 'ficharon sus sustitutos' : `fichó ${sustituto.nombre}`} en su lugar.` : '.'));
