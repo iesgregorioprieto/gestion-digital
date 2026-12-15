@@ -24,6 +24,7 @@
  *     iguales entre sus franjas (26/11/2026): pueden salir decimales.
  */
 import { createClient } from '@supabase/supabase-js';
+import { relevoFinal, relevosEnOrden } from '@/lib/sustituciones';
 import { verificarSesion, COOKIE } from '@/lib/sesion';
 import { claveServidor } from '@/lib/claveServidor';
 import { hoyLocal } from '@/lib/fechas';
@@ -112,7 +113,7 @@ export async function GET(request) {
       }
     }
     // El sustituto hereda lo que llevaba el titular, franja a franja
-    for (const [titular, sustituto] of relevo) {
+    for (const [titular, sustituto] of relevosEnOrden(relevo)) {
       if (!titular || !sustituto || titular === sustituto) continue;
       for (const [k, n] of Object.entries(enFranja)) {
         if (!k.startsWith(`${titular}|`)) continue;
@@ -132,7 +133,7 @@ export async function GET(request) {
           const lista = (porFranja[`${dia}|${hora}`] ||= []);
           for (const g of gente || []) {
             let id = g.id, nombre = g.nombre;
-            const sust = id ? relevo.get(id) : null;
+            const sust = id ? relevoFinal(relevo, id) : null;
             if (sust && porFicha.get(sust)) { id = sust; nombre = nombreDe(porFicha.get(sust)); }
             if (id && porFicha.get(id)?.en_baja) continue;
             if (id && lista.some(x => x.id === id)) continue;

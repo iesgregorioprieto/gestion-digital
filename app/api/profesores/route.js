@@ -361,12 +361,20 @@ export async function POST(request) {
       else if (accion === 'eliminar_interinos') aBorrar = aBorrar.like('tipo_contrato', 'Interino%');
       else aBorrar = aBorrar.eq('estado', 'inactivo');
       const { data: sustitutos } = await aBorrar;
+      // Si se borra a la vez a un sustituto y al sustituto de este (#274),
+      // el contador sube hasta el primer titular que sigue teniendo ficha.
+      const suTitular = new Map((sustitutos || []).map(s => [s.id, s.titular_id]));
       for (const s of (sustitutos || [])) {
+        const vistos = new Set([s.id]);
+        let destino = s.titular_id;
+        while (suTitular.has(destino) && !vistos.has(destino)) { vistos.add(destino); destino = suTitular.get(destino); }
         await supa().from('apoyos_asignados')
-          .update({ cuenta_para: s.titular_id })
+          .update({ cuenta_para: destino })
           .eq('profesor_id', s.id)
           .in('estado', ['confirmado', 'realizado', 'incidencia'])
           .is('cuenta_para', null);
+        await supa().from('apoyos_asignados')
+          .update({ cuenta_para: destino }).eq('cuenta_para', s.id);
       }
 
       const { error } = await consulta;

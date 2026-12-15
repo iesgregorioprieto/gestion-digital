@@ -18,6 +18,7 @@
  */
 
 import { createClient } from '@supabase/supabase-js';
+import { relevoFinal, relevosEnOrden } from '@/lib/sustituciones';
 import { verificarSesion, COOKIE } from '@/lib/sesion';
 import {
   HORAS_GUARDIA, diaSemanaEs, construirCuadrante, prepararHuecos, quitarDesdobles,
@@ -348,7 +349,7 @@ export async function POST(request) {
      * titular llevaba hecho, en total y en cada franja. Si empezara a cero,
      * le caerían todas las guardias de sus franjas durante semanas.
      */
-    for (const [titular, sustituto] of relevo) {
+    for (const [titular, sustituto] of relevosEnOrden(relevo)) {
       if (!titular || !sustituto || titular === sustituto) continue;
       if (apoyosPorProfesor[titular]) {
         apoyosPorProfesor[sustituto] = (apoyosPorProfesor[sustituto] || 0) + apoyosPorProfesor[titular];
@@ -379,7 +380,7 @@ export async function POST(request) {
         for (const [h, gente] of Object.entries(horas || {})) {
           const vistos = new Set();
           cuadrante[sector][d][h] = (gente || []).map(g => {
-            const sustituto = relevo.get(g.profesorId);
+            const sustituto = relevoFinal(relevo, g.profesorId);
             if (!sustituto) return g;
             const f = porFicha.get(sustituto);
             if (!f) return g;
@@ -597,7 +598,7 @@ export async function POST(request) {
         // sustituto: es él quien queda ocupado, no el que no ha venido.
         const enClaseBruto = ocupadosEnClase(horarios, listaProfes, diaSemana, hora, equivalencias || []);
         const enClase = new Set(
-          [...enClaseBruto].map(id => relevo.get(id) || id)
+          [...enClaseBruto].map(id => relevoFinal(relevo, id) || id)
         );
 
         const asignaciones = asignacionesDeHora({

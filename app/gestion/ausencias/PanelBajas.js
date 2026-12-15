@@ -21,6 +21,7 @@
 import { hoyLocal } from '@/lib/fechas';
 import { useState, useEffect } from 'react';
 import { consulta } from '@/lib/consulta';
+import { sustitutosPorDebajo } from '@/lib/sustituciones';
 
 const azul = '#1a56db';
 
@@ -109,6 +110,30 @@ export default function PanelBajas() {
    */
   const disponibles = profesores.filter(p =>
     !p.en_baja && p.estado !== 'inactivo' && !p.titular_id);
+
+  /**
+   * A QUIÉN SE LE PUEDE REGISTRAR UNA BAJA (incidencia #274).
+   *
+   * A cualquiera que esté trabajando, también a quien ya está
+   * sustituyendo a otro. Antes se usaba la lista de arriba, que deja
+   * fuera a los sustitutos, y no había forma de dar de baja a uno.
+   */
+  const puedenCausarBaja = profesores.filter(p => !p.en_baja && p.estado !== 'inactivo');
+
+  const titularDe = p => (p?.titular_id ? profesores.find(x => x.id === p.titular_id) : null);
+
+  /**
+   * Si el sustituto está de baja y tiene a su vez sustituto, primero hay
+   * que resolver el último eslabón: si no, quedaría alguien enlazado a una
+   * persona que ya no da clase a nadie.
+   */
+  function frenaPorCadena(sustituto) {
+    const suyos = sustituto ? sustitutosPorDebajo(profesores, sustituto.id) : [];
+    if (suyos.length === 0) return false;
+    alert(`${nombreDe(sustituto)} está de baja y le sustituye ${nombreDe(suyos[0])}.\n\n` +
+      `Quita antes a ${nombreDe(suyos[0])} en la baja de ${nombreDe(sustituto)}.`);
+    return true;
+  }
 
   // ─── Acciones ───
 
@@ -252,6 +277,7 @@ export default function PanelBajas() {
    * baja abierta. Para cambiar de sustituto: quitar y asignar al nuevo.
    */
   async function quitarSustituto(titular, sustituto) {
+    if (frenaPorCadena(sustituto)) return;
     if (!confirm(
       `¿Quitar a ${nombreDe(sustituto)} como sustituto de ${nombreDe(titular)}?\n\n` +
       `El horario vuelve al titular: sus clases y sus guardias dejan de ser ` +
@@ -340,6 +366,7 @@ export default function PanelBajas() {
   async function eliminarBaja(titular) {
     const sustituto = titular.sustituto_id
       ? profesores.find(p => p.id === titular.sustituto_id) : null;
+    if (frenaPorCadena(sustituto)) return;
 
     if (!confirm(
       `¿ELIMINAR la baja de ${titular.nombre} ${titular.apellidos}?\n\n` +
@@ -385,6 +412,10 @@ export default function PanelBajas() {
   async function darDeAlta(titular) {
     const sustituto = titular.sustituto_id
       ? profesores.find(p => p.id === titular.sustituto_id) : null;
+    // Todos los que le han ido sustituyendo: su sustituto y, si este se
+    // puso de baja, el que vino después (#274). Se van todos a la vez.
+    const cadena = sustitutosPorDebajo(profesores, titular.id);
+    if (sustituto && !cadena.some(x => x.id === sustituto.id)) cadena.unshift(sustituto);
 
     // Se pregunta la fecha de vuelta: sin ella la baja quedaba cerrada
     // pero sin constar cuándo terminó. Por defecto, hoy.
@@ -405,7 +436,9 @@ export default function PanelBajas() {
 
     if (!confirm(
       `¿${titular.nombre} ${titular.apellidos} se incorpora el ${fechaLarga(fechaAlta)}?\n\n` +
-      (sustituto
+      (cadena.length > 1
+        ? `${cadena.map(nombreDe).join(' y ')} dejan de sustituirle: el horario vuelve al titular y se cierran también sus bajas.`
+        : sustituto
         ? `${sustituto.nombre} ${sustituto.apellidos} dejará de tener su horario (vuelve al titular) y quedará desactivado.`
         : `Sus grupos dejarán de salir en el cuadrante de guardias.`)
     )) return;
@@ -426,12 +459,27 @@ export default function PanelBajas() {
       const dev = await rd.json().catch(() => ({}));
       if (!rd.ok) throw new Error(dev.error || 'No se pudo devolver el horario');
 
-      if (sustituto) {
-        await fetch('/api/profesores', {
+      const vispera = new Date(fechaAlta + 'T12:00:00');
+      vispera.setDate(vispera.getDate() - 1);
+      const diaAntes = vispera.toISOString().slice(0, 10);
+
+      for (const s of cadena) {
+        const rs = await fetch('/api/profesores', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ accion: 'baja', id: sustituto.id,
-            datos: { titular_id: null, estado: 'inactivo' } }),
+          body: JSON.stringify({ accion: 'baja', id: s.id,
+            datos: { titular_id: null, estado: 'inactivo',
+              ...(s.en_baja ? { en_baja: false, tipo_baja: null, sustituto_id: null } : {}) } }),
         });
+        if (!rs.ok) throw new Error(`no se pudo desligar a ${nombreDe(s)}`);
+        // El sustituto que estaba de baja: su ausencia abierta se cierra
+        // también, o seguiría pidiendo guardias para un horario que no tiene.
+        if (s.en_baja) {
+          await fetch('/api/ausencias', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ accion: 'cerrar_baja', datos: { profesor_id: s.id,
+              fecha_fin: s.fecha_baja && s.fecha_baja > diaAntes ? s.fecha_baja : diaAntes } }),
+          });
+        }
       }
 
       await fetch('/api/profesores', {
@@ -449,12 +497,10 @@ export default function PanelBajas() {
       // las guardias pendientes que ya no hacen falta.
       // Hasta la víspera del alta: antes se cerraba con la fecha de hoy, y si
       // el alta se registraba días después, esos días seguía «de baja».
-      const vispera = new Date(fechaAlta + 'T12:00:00');
-      vispera.setDate(vispera.getDate() - 1);
       await fetch('/api/ausencias', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ accion: 'cerrar_baja',
-          datos: { profesor_id: titular.id, fecha_fin: vispera.toISOString().slice(0, 10) } }),
+          datos: { profesor_id: titular.id, fecha_fin: diaAntes } }),
       });
 
 
@@ -472,7 +518,7 @@ export default function PanelBajas() {
       }).catch(() => {});
 
       aviso(`Titular incorporado. Recupera su horario (${dev.devueltos || 0} horas)` +
-        (sustituto ? ` y se le suman ${dev.guardiasAcreditadas || 0} guardias que fichó ${sustituto.nombre} en su lugar.` : '.'));
+        (sustituto ? ` y se le suman ${dev.guardiasAcreditadas || 0} guardias que ${cadena.length > 1 ? 'ficharon sus sustitutos' : `fichó ${sustituto.nombre}`} en su lugar.` : '.'));
       cargar();
     } catch (e) {
       aviso('No se ha podido dar de alta: ' + e.message, 'error');
@@ -521,7 +567,7 @@ export default function PanelBajas() {
                 placeholder="Busca al profesor por nombre o apellidos"
                 style={{ width: '100%', padding: '10px 12px', borderRadius: 8, border: '1.5px solid #ddd', fontSize: 14 }} />
               <div style={{ maxHeight: 220, overflowY: 'auto', marginTop: 8 }}>
-                {busqueda.length >= 2 && disponibles
+                {busqueda.length >= 2 && puedenCausarBaja
                   .filter(p => sinTildes(`${p.nombre} ${p.apellidos}`).toLowerCase().includes(sinTildes(busqueda).toLowerCase()))
                   .slice(0, 12)
                   .map(p => (
@@ -531,6 +577,9 @@ export default function PanelBajas() {
                                cursor: 'pointer', marginBottom: 5, fontSize: 13 }}>
                       <strong>{p.apellidos}, {p.nombre}</strong>
                       <span style={{ color: '#888' }}> · {p.departamento || 'sin departamento'}</span>
+                      {titularDe(p) && (
+                        <span style={{ color: '#92400e', fontWeight: 600 }}> · sustituye a {nombreDe(titularDe(p))}</span>
+                      )}
                     </button>
                   ))}
               </div>
@@ -595,10 +644,15 @@ export default function PanelBajas() {
                   {p.departamento || 'sin departamento'} · desde el {fechaLarga(p.fecha_baja)}
                   {dias > 0 && ` · ${dias} día${dias !== 1 ? 's' : ''}`}
                 </div>
+                {titularDe(p) && (
+                  <div style={{ fontSize: 12, color: '#92400e', fontWeight: 600, marginTop: 3 }}>
+                    Estaba sustituyendo a {nombreDe(titularDe(p))}
+                  </div>
+                )}
                 <div style={{ fontSize: 13, marginTop: 6, fontWeight: 600,
                               color: sustituto ? '#065f46' : '#92400e' }}>
                   {sustituto
-                    ? `Sustituido por ${sustituto.nombre} ${sustituto.apellidos}`
+                    ? `Sustituido por ${sustituto.nombre} ${sustituto.apellidos}${sustituto.en_baja ? ' (también de baja)' : ''}`
                     : 'Sin sustituto — sus grupos los cubren los de guardia'}
                 </div>
               </div>

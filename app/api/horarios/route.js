@@ -3,6 +3,7 @@ import { verificarSesion, esDirectivo, COOKIE } from '@/lib/sesion';
 import { claveServidor } from '@/lib/claveServidor';
 import { indiceProfesores, buscaProfesor, nombreDe } from '@/lib/asignacionGuardias';
 import { getCursoActual } from '@/lib/curso';
+import { titularesPorEncima, sustitutosPorDebajo, relevoFinal } from '@/lib/sustituciones';
 import { hoyLocal } from '@/lib/fechas';
 import { esSectorRecreo } from '@/lib/sectores';
 import { invalidarCacheNombres } from '@/lib/cacheNombres';
@@ -298,9 +299,11 @@ export async function POST(request) {
             profesor_id: sustituto_id,
             profesor_nombre_pdf: nombreDe(sustituto),
             // De quién era y cómo se llamaba aquí: es lo que permite
-            // devolvérselo intacto el día que se incorpore.
-            titular_original_id: titular.id,
-            nombre_original_pdf: h.profesor_nombre_pdf,
+            // devolvérselo intacto el día que se incorpore. Si ya venía
+            // prestada (se sustituye a un sustituto, #274), sigue constando
+            // el dueño de ORIGEN, no el sustituto que la tenía.
+            titular_original_id: h.titular_original_id || titular.id,
+            nombre_original_pdf: h.titular_original_id ? h.nombre_original_pdf : h.profesor_nombre_pdf,
           })
           .eq('id', h.id);
         if (error) return Response.json({ error: error.message }, { status: 500 });
@@ -343,7 +346,11 @@ export async function POST(request) {
         const s = t.en_baja && t.sustituto_id && porId.get(t.sustituto_id);
         if (s && s.estado !== 'inactivo' && !paresPorTitular.has(t.id)) paresPorTitular.set(t.id, { sustituto: s, titular: t });
       });
-      const pares = [...paresPorTitular.values()];
+      // Si el sustituto también está de baja y tiene el suyo (#274), las
+      // horas van a quien da las clases de verdad: el último de la cadena.
+      const relevo = new Map([...paresPorTitular].map(([t, par]) => [t, par.sustituto.id]));
+      const pares = [...paresPorTitular.values()].map(({ titular }) =>
+        ({ titular, sustituto: porId.get(relevoFinal(relevo, titular.id)) })).filter(par => par.sustituto);
       if (pares.length === 0) return Response.json({ ok: true, sustituciones: 0, traspasados: 0, detalle: [] });
 
       const { data: equivalencias } = await cliente
@@ -352,7 +359,7 @@ export async function POST(request) {
       let horarios = [];
       for (let offset = 0; ; offset += 1000) {
         const { data } = await cliente.from('horarios_profesores')
-          .select('id, profesor_nombre_pdf').eq('curso_academico', cursoActivo).range(offset, offset + 999);
+          .select('id, profesor_nombre_pdf, titular_original_id, nombre_original_pdf').eq('curso_academico', cursoActivo).range(offset, offset + 999);
         if (!data || data.length === 0) break;
         horarios = horarios.concat(data);
         if (data.length < 1000) break;
@@ -366,8 +373,8 @@ export async function POST(request) {
           const { error } = await cliente.from('horarios_profesores').update({
             profesor_id: sustituto.id,
             profesor_nombre_pdf: nombreDe(sustituto),
-            titular_original_id: titular.id,
-            nombre_original_pdf: h.profesor_nombre_pdf,
+            titular_original_id: h.titular_original_id || titular.id,
+            nombre_original_pdf: h.titular_original_id ? h.nombre_original_pdf : h.profesor_nombre_pdf,
           }).eq('id', h.id);
           if (error) return Response.json({ error: error.message }, { status: 500 });
         }
@@ -392,6 +399,19 @@ export async function POST(request) {
       const desde = /^\d{4}-\d{2}-\d{2}$/.test(datosExtra.fecha || '') ? datosExtra.fecha : hoyLocal();
 
       const cliente = supa();
+
+      // La cadena entera (#274): por debajo, todos los que han dado sus
+      // clases (el sustituto y el sustituto del sustituto); por encima, a
+      // quién estaba sustituyendo él mismo, si quien vuelve es un sustituto.
+      const { data: fichas, error: eFichas } = await cliente.from('profesores')
+        .select('id, nombre, apellidos, titular_id');
+      if (eFichas) return Response.json({ error: eFichas.message }, { status: 500 });
+      const quienVuelve = (fichas || []).find(p => p.id === titular_id);
+      if (!quienVuelve) return Response.json({ error: 'Profesor no encontrado' }, { status: 404 });
+      const cadena = [...new Set([sustituto_id, ...sustitutosPorDebajo(fichas, titular_id).map(p => p.id)])]
+        .filter(x => x && x !== titular_id);
+      const titularesDeOrigen = titularesPorEncima(fichas, titular_id).map(p => p.id);
+
       const { data: prestadas } = await cliente.from('horarios_profesores')
         .select('id, nombre_original_pdf, tipo, hora_id').eq('titular_original_id', titular_id);
 
@@ -417,7 +437,20 @@ export async function POST(request) {
         devueltos++;
       }
 
-      if (!sustituto_id || sustituto_id === titular_id) {
+      // Quien vuelve es un sustituto: recupera las horas que tenía
+      // prestadas, que siguen constando como del titular de origen.
+      let recuperadas = 0;
+      if (cadena.length && titularesDeOrigen.length) {
+        const { data: heredadas, error: eHer } = await cliente.from('horarios_profesores')
+          .update({ profesor_id: titular_id, profesor_nombre_pdf: nombreDe(quienVuelve) })
+          .in('profesor_id', cadena).in('titular_original_id', titularesDeOrigen)
+          .select('id');
+        if (eHer) return Response.json({ error: eHer.message }, { status: 500 });
+        recuperadas = (heredadas || []).length;
+        devueltos += recuperadas;
+      }
+
+      if (cadena.length === 0) {
         return Response.json({ ok: true, devueltos, guardiasDevueltas: 0, guardiasAcreditadas: 0 });
       }
 
@@ -431,9 +464,10 @@ export async function POST(request) {
        */
       const cambio = { profesor_id: titular_id };
       if (nombreCuadrante) cambio.profesor_nombre_pdf = nombreCuadrante;
+      else if (recuperadas) cambio.profesor_nombre_pdf = nombreDe(quienVuelve);
       const { data: movidas, error: eMov } = await cliente.from('apoyos_asignados')
         .update(cambio)
-        .eq('profesor_id', sustituto_id).eq('estado', 'pendiente').gte('fecha', desde)
+        .in('profesor_id', cadena).eq('estado', 'pendiente').gte('fecha', desde)
         .select('id');
       if (eMov) return Response.json({ error: eMov.message }, { status: 500 });
 
@@ -452,7 +486,7 @@ export async function POST(request) {
       const inicioBaja = tit?.[0]?.fecha_baja || null;
       let consultaCredito = cliente.from('apoyos_asignados')
         .update({ cuenta_para: titular_id })
-        .eq('profesor_id', sustituto_id)
+        .in('profesor_id', cadena)
         .in('estado', ['confirmado', 'realizado', 'incidencia'])
         .is('cuenta_para', null)
         .lt('fecha', desde);
@@ -460,10 +494,20 @@ export async function POST(request) {
       const { data: acreditadas, error: eCred } = await consultaCredito.select('id');
       if (eCred) return Response.json({ error: eCred.message }, { status: 500 });
 
+      // Y las que ya estaban apuntadas a un sustituto intermedio (las hizo
+      // su propio sustituto mientras él estaba de baja): también son suyas.
+      let consultaIntermedias = cliente.from('apoyos_asignados')
+        .update({ cuenta_para: titular_id })
+        .in('cuenta_para', cadena)
+        .lt('fecha', desde);
+      if (inicioBaja) consultaIntermedias = consultaIntermedias.gte('fecha', inicioBaja);
+      const { data: intermedias, error: eInt } = await consultaIntermedias.select('id');
+      if (eInt) return Response.json({ error: eInt.message }, { status: 500 });
+
       return Response.json({
         ok: true, devueltos,
         guardiasDevueltas: (movidas || []).length,
-        guardiasAcreditadas: (acreditadas || []).length,
+        guardiasAcreditadas: (acreditadas || []).length + (intermedias || []).length,
       });
     }
 
