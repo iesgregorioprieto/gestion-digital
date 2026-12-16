@@ -11,7 +11,7 @@ import { consulta } from '@/lib/consulta';
 import { departamentoASector } from '@/lib/sectores';
 import { getCursoActual } from '@/lib/curso';
 import RepartoGuardias from '@/components/RepartoGuardias';
-import { esHoraSinAlumnos, actividadOcupaHora, companeroDeDesdoble, indiceProfesores, buscaProfesor } from '@/lib/asignacionGuardias';
+import { esHoraSinAlumnos, actividadOcupaHora, companeroDeDesdoble, indiceProfesores, buscaProfesor, anadirBiblioteca } from '@/lib/asignacionGuardias';
 import { esGrupoCiclo, normGrupo } from '@/lib/grupos';
 import { esSectorFP } from '@/lib/sectores';
 
@@ -430,7 +430,22 @@ export default function GestionGuardias() {
       .map(a => a.profesorId));
     const indiceDesdoble = indiceProfesores(profesoresList || []);
     const diaDesdoble = diaSemanaEs(fecha);
+    // Biblioteca sin su encargado (mismo criterio que el motor). Solo de
+    // hoy en adelante: antes del 16/12/2026 no se cubría y saldría en rojo.
+    const bibliotecaDe = new Set(fecha < hoyLocal() ? [] : anadirBiblioteca(
+      ausenciasDia.map(a => ({
+        profesorId: a.profesorId,
+        diaCompleto: a.tipo === 'dld' || !(a.horas || []).length,
+        horasAusente: (a.horas || []).map(hh => hh.hora),
+      })),
+      { horarios: horarioCentro, profesores: profesoresList || [], dia: diaDesdoble },
+    ).filter(x => (x.biblioteca || []).includes(hid)).map(x => x.profesorId));
     ausenciasDia.forEach(a => {
+      if (bibliotecaDe.has(a.profesorId) && !anuladaA(a.profesorId, hid)) {
+        ids.add(String(a.profesorId));
+        if (!conApoyo.has(String(a.profesorId))) rojos.push({ a, hh: { hora: hid, grupo: 'Biblioteca' } });
+        return;
+      }
       const deHora = (a.horas || []).filter(hh => horaCoincide(hh.hora, hid));
       if (deHora.length === 0 || anuladaA(a.profesorId, hid)) return;
       ids.add(String(a.profesorId));

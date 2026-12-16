@@ -26,6 +26,7 @@ import {
   indiceProfesores, clavesAmbiguas, franja, ahoraEnCentro, fichajesDeRecreo,
   pesoFranja, claveFranja, FRANJAS, actividadOcupaHora,
   repartirFueraDeFranja, franjasDelCuadrante,
+  anadirBiblioteca, esBiblioteca, SECTOR_BIBLIOTECA,
 } from '@/lib/asignacionGuardias';
 import { normSector, esSectorRecreo, esSectorFP } from '@/lib/sectores';
 import { normGrupo, separarGrupoAula } from '@/lib/grupos';
@@ -337,7 +338,8 @@ export async function POST(request) {
       // fuera del propio sector: lo que se reparte es bajar a cubrir a otros.
       const suyo = normSector(a.sector_apoyo);
       const destino = normSector(a.sector_destino);
-      if (suyo && destino && suyo !== destino) {
+      // (la biblioteca no es de ningún departamento: no cuenta como salida)
+      if (suyo && destino && suyo !== destino && !esBiblioteca(destino)) {
         apoyosFueraPorSector[suyo] = (apoyosFueraPorSector[suyo] || 0) + 1;
       }
     });
@@ -528,9 +530,11 @@ export async function POST(request) {
       // por módulo (ausencia larga) o no dejó nada (baja), del horario.
       // Desdobles: si el otro profesor del grupo está en el aula, no hay
       // guardia (petición del 03/12/2026).
-      const huecosBrutos = quitarDesdobles(prepararHuecos(delDia, listaProfes, {
+      // Y la biblioteca, si falta su encargado (16/12/2026).
+      const huecosBrutos = anadirBiblioteca(quitarDesdobles(prepararHuecos(delDia, listaProfes, {
         horarios, dia: diaSemana, equivalencias: equivalencias || [],
-      }), { horarios, profesores: listaProfes, dia: diaSemana, equivalencias: equivalencias || [] });
+      }), { horarios, profesores: listaProfes, dia: diaSemana, equivalencias: equivalencias || [] }),
+      { horarios, profesores: listaProfes, dia: diaSemana, equivalencias: equivalencias || [] });
 
       /**
        * GRUPOS QUE HOY NO ESTÁN EN EL CENTRO
@@ -637,7 +641,7 @@ export async function POST(request) {
             fecha: diaFecha,
             hora,
             sector_apoyo: asig.cubre.sector,
-            sector_destino: normSector(asig.hueco.sector),
+            sector_destino: asig.biblioteca ? SECTOR_BIBLIOTECA : normSector(asig.hueco.sector),
             profesor_ausente_id: asig.hueco.profesorId || null,
             // Puede ir sin dueño: si el cuadrante dice que a esa hora hay
             // un guardia de ese departamento pero su nombre abreviado no
@@ -667,6 +671,10 @@ export async function POST(request) {
              */
             escalon: asig.escalon,
             motivo_asignacion: (() => {
+              if (asig.biblioteca) {
+                return 'Falta el encargado de la biblioteca. Te ha tocado por ser, de los que '
+                  + 'quedaban libres de guardia a esta hora, quien menos guardias lleva en esta franja.';
+              }
               const suyo = asig.hueco?.sector || 'su departamento';
               if (asig.escalon === 0) return `Guardia de ${suyo}, tu propio departamento.`;
               const huecoFP = esSectorFP(asig.hueco?.sector);
