@@ -24,6 +24,7 @@ import { useState } from 'react';
 import { SECCIONES, tipoDeIncidencia } from '@/lib/tiposMantenimiento';
 import { EDIFICIOS, PLANTAS } from '@/lib/edificios';
 import EditorAviso from '@/components/EditorAviso';
+import { crearParteRellenable, nombreParte } from '@/lib/parteRellenable';
 
 const azul = '#1e3a5f';
 const ESTADO_TXT = { pendiente: 'Pendiente', en_proceso: 'En proceso', resuelta: 'Resuelta' };
@@ -240,6 +241,7 @@ export default function InformeProfesional({ incidencias, onActualizado, onCambi
   const [marcadas, setMarcadas] = useState({});
   const [guardando, setGuardando] = useState(false);
   const [editando, setEditando] = useState(null);
+  const [generando, setGenerando] = useState(false);
 
   const conTrabajo = SECCIONES
     .map(sec => ({ sec, n: incidencias.filter(i => i.estado !== 'resuelta' && tipoDeIncidencia(i).id === sec.id).length }))
@@ -255,6 +257,23 @@ export default function InformeProfesional({ incidencias, onActualizado, onCambi
     const r = imprimirParteProfesional(incidencias, visibles, { fotos, empresa: empresa.trim(), fechaVisita, indicaciones: indicaciones.trim() });
     if (r === 'bloqueada') avisar?.('❌ El navegador ha bloqueado la ventana de impresión. Permite las ventanas emergentes.', 'error');
     if (r === 'vacio') avisar?.('No hay actuaciones pendientes en esa sección.', 'error');
+  }
+
+  async function descargarRellenable() {
+    setGenerando(true);
+    try {
+      const bytes = await crearParteRellenable(listas, { fotos, empresa: empresa.trim(), fechaVisita, indicaciones: indicaciones.trim() });
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = nombreParte(listas);
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (e) {
+      avisar?.(`❌ No se ha podido crear el PDF: ${e?.message || 'error'}`, 'error');
+    } finally {
+      setGenerando(false);
+    }
   }
 
   async function guardarResueltas() {
@@ -388,8 +407,12 @@ export default function InformeProfesional({ incidencias, onActualizado, onCambi
           <button onClick={imprimir} disabled={!listas.length} style={{ padding: '11px 18px', borderRadius: 9, border: 'none', backgroundColor: listas.length ? azul : '#9ca3af', color: 'white', fontWeight: 700, fontSize: 14, cursor: listas.length ? 'pointer' : 'default' }}>
             🖨️ Imprimir parte de trabajo
           </button>
+          <button onClick={descargarRellenable} disabled={generando} style={{ marginLeft: 8, marginTop: 8, padding: '11px 18px', borderRadius: 9, border: `1.5px solid ${azul}`, backgroundColor: '#eef2f7', color: azul, fontWeight: 700, fontSize: 14, cursor: generando ? 'default' : 'pointer' }}>
+            {generando ? '⏳ Preparando el PDF…' : '📝 Descargar PDF rellenable'}
+          </button>
           <div style={{ fontSize: 12, color: '#6b7280', marginTop: 6 }}>
             Sale en A4 vertical. Desde la ventana de imprimir también puedes «Guardar como PDF» para mandarlo por correo.
+            El <b>PDF rellenable</b> es para mandarlo al profesional: marca las casillas y escribe las observaciones en el móvil o el ordenador, lo guarda y te lo devuelve.
           </div>
         </div>
       )}
