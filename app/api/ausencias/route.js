@@ -257,7 +257,7 @@ async function cargarContextoDias() {
       .from('horarios_profesores')
       .select('profesor_nombre_pdf, hora_id, dia, tipo, grupo, materia, aula')
       .eq('curso_academico', curso)
-      .range(desde, desde + 999);
+      .order('id').range(desde, desde + 999);
     if (!data || data.length === 0) break;
     horarios = horarios.concat(data);
     if (data.length < 1000) break;
@@ -311,7 +311,7 @@ async function calcularDias(fila) {
       .from('horarios_profesores')
       .select('profesor_nombre_pdf, hora_id, dia, tipo, grupo, materia, aula')
       .eq('curso_academico', curso)
-      .range(desde, desde + 999);
+      .order('id').range(desde, desde + 999);
     if (!data || data.length === 0) break;
     horarios = horarios.concat(data);
     if (data.length < 1000) break;

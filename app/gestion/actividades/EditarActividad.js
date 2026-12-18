@@ -22,6 +22,7 @@
  */
 
 import { useState, useEffect } from 'react';
+import { confirmarHoras } from '@/lib/horasActividad';
 import { consulta } from '@/lib/consulta';
 
 const VERDE = '#1e6b2e';
@@ -188,7 +189,7 @@ export default function EditarActividad({ actividad, onCerrar, onGuardada, dePro
       descripcion: form.descripcion.trim(),
       grupos: form.grupos,
       acompanantes: form.acompanantes,
-      horas: form.horas,
+      horas: confirmarHoras(form.horas, form.hora_salida, form.hora_regreso),
       alumnos_asistentes,
       necesita_guardia: quedaAlumnado,
       profesor_guardia: null,

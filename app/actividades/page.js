@@ -2,6 +2,7 @@
 export const dynamic = 'force-dynamic';
 
 import { useState, useEffect } from 'react';
+import { confirmarHoras } from '@/lib/horasActividad';
 import { hoyLocal } from '@/lib/fechas';
 import { getSupabase } from '@/lib/supabase';
 import { consulta, consultaRpc } from '@/lib/consulta';
@@ -228,6 +229,8 @@ export default function Actividades() {
     if (form.acompanantes.length === 0) return aviso('Indica quién acompaña.', 'error');
     if (totalVan() === 0) return aviso('No has marcado ningún alumno que asista.', 'error');
 
+    const horas = confirmarHoras(form.horas, form.hora_salida, form.hora_regreso);
+
     setEnviando(true);
     try {
       const cfg = await getConfigCurso();
@@ -244,7 +247,7 @@ export default function Actividades() {
         financiacion: form.financiacion,
         fecha_inicio: form.fecha_inicio,
         fecha_fin: form.fecha_fin || form.fecha_inicio,
-        horas: form.horas,
+        horas,
         hora_salida: form.hora_salida || null,
         hora_regreso: form.hora_regreso || null,
         grupos: form.grupos,

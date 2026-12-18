@@ -1,7 +1,7 @@
 'use client';
 export const dynamic = 'force-dynamic';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { adjuntosDe, enlaceDocumento } from '@/lib/adjuntos';
 import EditarHorasAusencia from '@/components/EditarHorasAusencia';
 import EditarTareasAusencia from '@/components/EditarTareasAusencia';
@@ -70,6 +70,7 @@ export default function GestionAusencias() {
   const [profesores, setProfesores] = useState([]);
   const [cargando, setCargando] = useState(true);
   const [cargandoHorario, setCargandoHorario] = useState(false);
+  const turnoHorario = useRef(0);   // última petición de horario
   const [horario, setHorario] = useState({});
   const [mensaje, setMensaje] = useState(null);
 
@@ -850,6 +851,7 @@ function descargarInforme() {
    * martes y el miércoles, aunque el horario fuera distinto esos días.
    */
   async function cargarHorarioProfesor(profId, fecha, fechaHasta) {
+    const turno = ++turnoHorario.current;   // solo vale la última petición
     if (!profId || !fecha) return;
     setCargandoHorario(true);
     setHorario({});
@@ -863,6 +865,7 @@ function descargarInforme() {
       const r = await fetch(
         `/api/ausencias?horario_dia=1&fecha=${fecha}&profesor_id=${profId}`);
       const d = await r.json();
+      if (turno !== turnoHorario.current) return;
 
       if (varios && d.gruposUnicos?.length > 0) {
         setGruposUnicos(d.gruposUnicos);
@@ -892,7 +895,7 @@ function descargarInforme() {
     } catch (e) {
       console.warn('cargarHorarioProfesor:', e?.message);
     }
-    setCargandoHorario(false);
+    if (turno === turnoHorario.current) setCargandoHorario(false);
   }
 
   // Igual que en el formulario del profesorado: cuántos días son.

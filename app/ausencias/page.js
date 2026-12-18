@@ -160,6 +160,8 @@ export default function Ausencias() {
   // ya tenía (puede quitarlos) más los nuevos que añada.
   const [modoEdicionJust, setModoEdicionJust] = useState(false);
   const [justDocsExistentes, setJustDocsExistentes] = useState([]);
+  const turnoHorario = useRef(0);   // última petición de horario
+  const horasGuardadas = useRef(new Set());   // horas que ya tenía la ausencia que se edita
   const [gruposUnicos, setGruposUnicos] = useState([]); // para ausencias largas (3+ días)
   const [tareasBloque, setTareasBloque] = useState({}); // {grupo_materia: {instrucciones, archivo, archivoNombre}}
   const [justTexto, setJustTexto] = useState('');
@@ -297,7 +299,11 @@ export default function Ausencias() {
    * fechaFin todavía valen lo de antes. Leerlas del estado elegiría el
    * modo con la fecha vieja.
    */
+  // Al escribir la fecha con el teclado salen varias peticiones seguidas
+  // («2» → día 2, «21» → día 21). Si la primera contestaba la última, se
+  // quedaba en pantalla el horario de otro día. Solo vale la más reciente.
   async function cargarHorarioDelDia(fecha, inicio, fin) {
+    const turno = ++turnoHorario.current;
     if (!fecha || !profesorId) return;
     const desde = inicio || fecha;
     const hasta = fin || inicio || fecha;
@@ -306,6 +312,7 @@ export default function Ausencias() {
     try {
       const r = await fetch(`/api/ausencias?horario_dia=1&fecha=${fecha}`);
       const d = await r.json();
+      if (turno !== turnoHorario.current) return;
 
       if (d.nombrePdf) setNombrePdf(d.nombrePdf);
 
@@ -350,7 +357,7 @@ export default function Ausencias() {
         setHorario(nuevoHorario);
       }
     } catch { /* fallo de red: se deja en modo manual */ }
-    setCargandoHorario(false);
+    if (turno === turnoHorario.current) setCargandoHorario(false);
   }
 
   useEffect(() => {
@@ -747,10 +754,50 @@ export default function Ausencias() {
         };
       });
       setHorario(nuevoHorario);
+      horasGuardadas.current = new Set(Object.keys(nuevoHorario));
+      const unDia = !abierta && (!a.fecha_fin || a.fecha_fin === a.fecha_inicio);
+      if (unDia && a.fecha_inicio >= hoyLocal()) completarConHorarioReal(a.fecha_inicio, horas.length === 0);
     }
 
     setVista('formulario');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  /**
+   * AL EDITAR, EL DÍA ENTERO Y NO SOLO LO GUARDADO
+   *
+   * Solo se enseñaban las horas guardadas: las demás salían como «Libre» y
+   * «Día completo» no las añadía (Esther López, 21/12/2026: guardadas 1ª y
+   * 6ª, y su 4ª con ESO-2A no aparecía). Ahora se junta con su horario de
+   * ese día: lo guardado sigue marcado con su tarea y lo demás sale sin
+   * marcar. Si en una hora de clase ha cambiado el grupo, manda el horario
+   * actual. Solo en ausencias de hoy en adelante: las pasadas no se tocan.
+   */
+  async function completarConHorarioReal(fecha, todoElDia) {
+    const turno = ++turnoHorario.current;
+    setCargandoHorario(true);
+    try {
+      const d = await fetch(`/api/ausencias?horario_dia=1&fecha=${fecha}`).then(r => r.json());
+      if (turno !== turnoHorario.current) return;
+      const reales = {};
+      (d.horas || []).forEach(h => { reales[String(h.hora_id).replace(/[aª]$/, '')] = h; });
+      setHorario(previo => {
+        const junto = { ...previo };
+        Object.entries(reales).forEach(([id, h]) => {
+          const ya = previo[id];
+          if (!ya) {
+            junto[id] = { tipo: h.tipo, grupo: h.grupo || '', materia: h.materia || '', instrucciones: '',
+              adjPrevios: [], adjNuevos: [], precargado: true, incluida: todoElDia };
+          } else if (h.tipo === 'clase' && h.grupo) {
+            junto[id] = { ...ya, tipo: 'clase', grupo: h.grupo, materia: h.materia || '' };
+          }
+        });
+        return junto;
+      });
+      const guardadas = new Set(Object.keys(reales).filter(id => horasGuardadas.current.has(id)));
+      setDiaCompleto(todoElDia || guardadas.size === Object.keys(reales).length);
+    } catch { /* sin conexión: se queda con lo guardado */ }
+    if (turno === turnoHorario.current) setCargandoHorario(false);
   }
 
   function cancelarEdicion() {
