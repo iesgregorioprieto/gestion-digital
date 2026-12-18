@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic';
 
 import { useState, useEffect } from 'react';
 import { queda, euros, fechaES, textoDatos, conSaldo } from '@/lib/presupuestos';
+import { crearInformeErasmus } from '@/lib/informeErasmusPDF';
 
 /**
  * PRESUPUESTOS Y ERASMUS — pantalla de jefes de departamento y coordinadores
@@ -131,6 +132,8 @@ function MiDepartamento({ inicial }) {
 // ─────────────────────────────── ERASMUS ─────────────────────────────
 const normal = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
+const nombreArchivo = p => `${p.nombre.replace(/[^\p{L}\d _.-]/gu, '').trim() || 'Erasmus'} (grupo ${p.id})`;
+
 /** CSV con «;», coma decimal y BOM: Excel lo abre bien y con tildes */
 function descargarCSV(p) {
   const esc = v => {
@@ -144,7 +147,7 @@ function descargarCSV(p) {
   const blob = new Blob(['﻿' + lineas.join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `${p.nombre.replace(/[^\p{L}\d _.-]/gu, '').trim() || 'Erasmus'} (grupo ${p.id}).csv`;
+  a.download = `${nombreArchivo(p)}.csv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
@@ -154,6 +157,11 @@ function Proyecto({ clave, volver }) {
   const [error, setError] = useState('');
   const [filtro, setFiltro] = useState('todo');
   const [busca, setBusca] = useState('');
+  const [pdf, setPdf] = useState('');   // '' | 'haciendo' | 'fallo'
+  async function descargarPDF() {
+    setPdf('haciendo');
+    try { (await crearInformeErasmus(p)).save(`${nombreArchivo(p)}.pdf`); setPdf(''); } catch { setPdf('fallo'); }
+  }
   useEffect(() => { leer({ accion: 'proyecto', clave }).then(d => setP(d.proyecto)).catch(e => setError(e.message)); }, [clave]);
 
   const atras = <button onClick={volver} style={{ background: 'none', border: 'none', color: COLOR, fontWeight: 700, fontSize: 14, cursor: 'pointer', padding: '4px 4px 12px', fontFamily: 'inherit' }}>← Todos los proyectos</button>;
@@ -178,6 +186,8 @@ function Proyecto({ clave, volver }) {
         </div>
         {queda(p) < 0 && <p style={{ fontSize: 13, color: ROJO, margin: '10px 0 0' }}>Es normal que salga en negativo mientras falta por llegar un libramiento.</p>}
         <button onClick={() => descargarCSV(p)} style={{ marginTop: 14, padding: '10px 16px', borderRadius: 10, border: 'none', backgroundColor: COLOR, color: 'white', fontWeight: 700, fontSize: 14, cursor: 'pointer', fontFamily: 'inherit' }}>⬇ Descargar en Excel</button>
+        <button onClick={descargarPDF} disabled={pdf === 'haciendo'} style={{ marginTop: 14, marginLeft: 8, padding: '9px 16px', borderRadius: 10, border: `1.5px solid ${COLOR}`, backgroundColor: 'white', color: COLOR, fontWeight: 700, fontSize: 14, cursor: pdf === 'haciendo' ? 'default' : 'pointer', fontFamily: 'inherit' }}>{pdf === 'haciendo' ? '⏳ Preparando…' : '⬇ Descargar en PDF'}</button>
+        {pdf === 'fallo' && <p role="alert" style={{ fontSize: 13, color: ROJO, margin: '10px 0 0' }}>No se ha podido crear el PDF. Vuelve a intentarlo.</p>}
       </div>
       <div style={tarjeta}>
         <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
