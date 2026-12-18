@@ -262,13 +262,14 @@ export default function InformeProfesional({ incidencias, onActualizado, onCambi
   async function descargarRellenable() {
     setGenerando(true);
     try {
-      const bytes = await crearParteRellenable(listas, { fotos, empresa: empresa.trim(), fechaVisita, indicaciones: indicaciones.trim() });
+      const { bytes, sinFoto } = await crearParteRellenable(listas, { fotos, empresa: empresa.trim(), fechaVisita, indicaciones: indicaciones.trim() });
       const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
       const a = document.createElement('a');
       a.href = url;
       a.download = nombreParte(listas);
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
+      if (sinFoto) avisar?.(`⚠️ PDF descargado, pero ${sinFoto} adjunto${sinFoto === 1 ? '' : 's'} no se ha${sinFoto === 1 ? '' : 'n'} podido incluir (puede que no sea${sinFoto === 1 ? '' : 'n'} una foto).`, 'error');
     } catch (e) {
       avisar?.(`❌ No se ha podido crear el PDF: ${e?.message || 'error'}`, 'error');
     } finally {
