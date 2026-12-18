@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import { verificarSesion, esDirectivo, COOKIE } from '@/lib/sesion';
 import { claveServidor } from '@/lib/claveServidor';
 import { etiquetaMotivo } from '@/lib/motivosAusencia';
+import { conSustitutoEn } from '@/lib/sustituciones';
 import { analizarDia, UMBRAL_PERIODOS } from '@/lib/analisisDia';
 
 export const dynamic = 'force-dynamic';
@@ -69,7 +70,7 @@ export async function GET(request) {
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, claveServidor());
 
   const [rProf, rAus, rAct, rDld] = await Promise.all([
-    sb.from('profesores').select('id, nombre, apellidos'),
+    sb.from('profesores').select('id, nombre, apellidos, en_baja, fecha_baja, sustituto_id, titular_id'),
     // Sin fecha de fin la ausencia sigue abierta: es lo que es una baja,
     // que no tiene alta prevista. Pedir que fecha_fin sea mayor o igual
     // que hoy las dejaba fuera, y quien lleva dos semanas de baja no
@@ -93,6 +94,8 @@ export async function GET(request) {
   }
 
   const items = [];
+  // De baja y con sustituto: su DLD ya no cuenta, las clases las da otro.
+  const sustituidos = conSustitutoEn(rProf.data, fecha);
 
   // 1 y 3. Ausencias → las de formación van a su propio bloque
   (rAus.data || []).forEach(a => {
@@ -104,6 +107,7 @@ export async function GET(request) {
      * segundo camino salían en Ausencias (Carmen Peinado, 16/10/2026).
      */
     if (a.subtipo === 'dld') {
+      if (sustituidos.has(a.profesor_id)) return;
       items.push({
         bloque: 'dld',
         profesorId: a.profesor_id,
@@ -166,7 +170,7 @@ export async function GET(request) {
   // 4. DLD aprobados y pendientes
   // Si alguien tiene el DLD en el módulo Y además como ausencia, sale una vez.
   const yaComoAusencia = new Set(items.filter(i => i.bloque === 'dld').map(i => i.profesor));
-  (rDld.data || []).filter(d => d.estado === 'aprobada' || d.estado === 'pendiente').forEach(d => {
+  (rDld.data || []).filter(d => (d.estado === 'aprobada' || d.estado === 'pendiente') && !sustituidos.has(d.profesor_id)).forEach(d => {
     if (yaComoAusencia.has(d.profesor_nombre)) {
       const i = items.find(x => x.bloque === 'dld' && x.profesor === d.profesor_nombre);
       i.detalle = TIPOS_DLD[d.tipo_dld] || d.tipo_dld || 'DLD';

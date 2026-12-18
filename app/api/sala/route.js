@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { claveServidor } from '@/lib/claveServidor';
 import { hoyLocal } from '@/lib/fechas';
+import { conSustitutoEn } from '@/lib/sustituciones';
 
 /**
  * PANTALLA DE LA SALA DE PROFESORES
@@ -67,14 +68,14 @@ export async function GET(request) {
     const iso = f => f.toISOString().slice(0, 10);
     const lunesStr = iso(lunes), domingoStr = iso(domingo);
 
-    const [aus, dlds, apoyos, avisos, actividades, energia] = await Promise.all([
+    const [aus, dlds, apoyos, avisos, actividades, energia, profes] = await Promise.all([
       cliente.from('ausencias')
-        .select('profesor_nombre, horas, dias, fecha_inicio, fecha_fin')
+        .select('profesor_id, profesor_nombre, subtipo, horas, dias, fecha_inicio, fecha_fin')
         .lte('fecha_inicio', hoy)
         .or(`fecha_fin.gte.${hoy},fecha_fin.is.null`),
 
       cliente.from('dld')
-        .select('profesor_nombre, horas, grupos_afectados, guardias_horario')
+        .select('profesor_id, profesor_nombre, horas, grupos_afectados, guardias_horario')
         .eq('fecha_solicitada', hoy)
         .eq('estado', 'aprobada'),
 
@@ -97,6 +98,9 @@ export async function GET(request) {
       // Último dato de energía que mandó Home Assistant (una sola fila).
       // Si la tabla aún no existe, sale vacío y el panel no se pinta.
       cliente.from('energia').select('datos, recibido').eq('id', 1).limit(1),
+
+      // Para no enseñar el DLD de quien está de baja con sustituto
+      cliente.from('profesores').select('id, en_baja, fecha_baja, sustituto_id, titular_id'),
     ]);
 
     // Nombre completo de quien cubre. En la fila se guarda la abreviatura
@@ -116,16 +120,20 @@ export async function GET(request) {
     const porId = Object.fromEntries(fichas.map(f => [f.id, `${(f.nombre || '').trim()} ${(f.apellidos || '').trim()}`.trim()]));
     const porPdf = Object.fromEntries(equivs.map(e => [e.nombre_horario, porId[e.profesor_id]]));
 
+    const sustituidos = conSustitutoEn(profes.data, hoy);
+
     return Response.json({
       fecha: hoy,
       // Solo el nombre y los números de hora de HOY. La columna 'dias'
       // lleva tareas y archivos, que no pueden salir por una ruta sin
       // sesión: se resuelve aquí y no se envía.
-      ausencias: (aus.data || []).map(a => ({
+      ausencias: (aus.data || []).filter(a => !(a.subtipo === 'dld' && sustituidos.has(a.profesor_id))).map(a => ({
         profesor_nombre: a.profesor_nombre,
         horas_hoy: horasDeHoy(a, hoy),
       })),
-      dlds: dlds.data || [],
+      dlds: (dlds.data || [])
+        .filter(d => !sustituidos.has(d.profesor_id))
+        .map(({ profesor_id, ...d }) => d),
       // Las anuladas por jefatura no se cubren: no se enseñan en la sala.
       // Solo lo que se pinta en la tele: nada de tareas ni motivos.
       apoyos: listaApoyos.map(a => ({

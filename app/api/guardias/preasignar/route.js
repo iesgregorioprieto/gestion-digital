@@ -18,7 +18,7 @@
  */
 
 import { createClient } from '@supabase/supabase-js';
-import { relevoFinal, relevosEnOrden } from '@/lib/sustituciones';
+import { relevoFinal, relevosEnOrden, conSustitutoEn } from '@/lib/sustituciones';
 import { verificarSesion, COOKIE } from '@/lib/sesion';
 import {
   HORAS_GUARDIA, diaSemanaEs, construirCuadrante, prepararHuecos, quitarDesdobles,
@@ -273,9 +273,13 @@ export async function POST(request) {
     const ausDld = new Set((rAus.data || []).filter(a => a.subtipo === 'dld')
       .map(a => `${a.profesor_id}|${a.fecha_inicio}`));
     const faltas = [
-      ...(rAus.data || []).map(a => ({ ...a, origen: 'ausencia' })),
+      ...(rAus.data || [])
+        .filter(a => !(a.subtipo === 'dld' && conSustitutoEn(listaProfes, a.fecha_inicio).has(a.profesor_id)))
+        .map(a => ({ ...a, origen: 'ausencia' })),
       ...(rDld.data || [])
         .filter(d => !ausDld.has(`${d.profesor_id}|${d.fecha_solicitada}`))
+        // De baja y con sustituto: su DLD ya no deja nada que cubrir.
+        .filter(d => !conSustitutoEn(listaProfes, d.fecha_solicitada).has(d.profesor_id))
         .map(d => ({ ...d, origen: 'dld' })),
     ];
 

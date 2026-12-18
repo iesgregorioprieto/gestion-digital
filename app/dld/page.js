@@ -310,11 +310,11 @@ export default function DLD() {
     try {
       // Cuántos hay ya aprobados ese día, para avisar del cupo
       const aprobados = await fetch(`/api/dld?modo=cuadrante&fecha=${form.fecha_solicitada}`)
-        .then(r => r.json()).then(j => j.solicitudes || []);
+        .then(r => r.json());
 
       const cfg = await getConfigCurso();
       const { limite, esLectivo } = limiteDLD(form.fecha_solicitada, cfg, form.tipo_dld);
-      const numAprobados = (aprobados || []).length;
+      const numAprobados = aprobados?.concedidos ?? (aprobados?.solicitudes || []).length;
 
       if (numAprobados >= limite) {
         const continuar = confirm(

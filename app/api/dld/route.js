@@ -1,3 +1,4 @@
+import { conSustitutoEn } from '@/lib/sustituciones';
 import { createClient } from '@supabase/supabase-js';
 import { verificarSesion, esDirectivo, COOKIE } from '@/lib/sesion';
 import { claveServidor } from '@/lib/claveServidor';
@@ -194,7 +195,14 @@ export async function GET(request) {
       .select('profesor_id, profesor_nombre, horas, grupos_afectados, guardias_horario')
       .eq('fecha_solicitada', fecha).eq('estado', 'aprobada');
     if (error) return Response.json({ error: error.message, solicitudes: [] }, { status: 500 });
-    return Response.json({ solicitudes: data || [] });
+    // De baja y con sustituto: su DLD ya no deja clases que cubrir.
+    const { data: profes } = await supa().from('profesores')
+      .select('id, en_baja, fecha_baja, sustituto_id, titular_id');
+    const sustituidos = conSustitutoEn(profes, fecha);
+    return Response.json({
+      solicitudes: (data || []).filter(d => !sustituidos.has(d.profesor_id)),
+      concedidos: (data || []).length,   // para el cupo del día cuentan todos
+    });
   }
 
   // ── Todo: solo equipo directivo ──
