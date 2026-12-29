@@ -198,6 +198,7 @@ function Proyecto({ clave, volver }) {
         <input type="search" aria-label="Buscar movimientos" placeholder="Buscar por concepto o nº de apunte" value={busca} onChange={e => setBusca(e.target.value)} style={{ ...sel, width: '100%', boxSizing: 'border-box', fontSize: 16, marginBottom: 6 }} />
         <Movimientos lista={lista} vacio={p.movimientos.length ? 'No hay movimientos con ese filtro.' : 'Todavía no hay movimientos.'} />
       </div>
+      {p.movimientos.length > 0 && <p style={{ fontSize: 12.5, color: '#64748b', margin: '0 4px' }}>Si algún gasto no es de este proyecto, avisa en Secretaría con el número de apunte.</p>}
     </>
   );
 }
