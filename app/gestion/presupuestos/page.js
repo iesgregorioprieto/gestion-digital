@@ -66,7 +66,7 @@ export default function GestionPresupuestos() {
           <div style={{ fontSize: 12.5, opacity: 0.85 }}>Datos de GECE, solo de consulta</div>
         </div>
         <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-          {!PRESUPUESTOS_ABIERTO && <span style={{ fontSize: 11.5, fontWeight: 800, backgroundColor: '#fde68a', color: '#78350f', padding: '3px 10px', borderRadius: 20 }}>🔒 En pruebas · solo equipo directivo</span>}
+          {!PRESUPUESTOS_ABIERTO && <span style={{ fontSize: 11.5, fontWeight: 800, backgroundColor: '#fde68a', color: '#78350f', padding: '3px 10px', borderRadius: 20 }}>🔒 En pruebas · acceso limitado</span>}
           <a href="/gestion" style={{ color: 'white', textDecoration: 'none', fontSize: 14 }}>← Gestión</a>
         </div>
       </div>
@@ -110,6 +110,23 @@ export default function GestionPresupuestos() {
                   detalle={`Grupo ${f.id} · Ingresado ${euros(f.ingresado)} · Gastado ${euros(f.gastado)}`} />
               ))}
             </div>
+
+            {!PRESUPUESTOS_ABIERTO && (
+              <div style={{ ...caja, border: '1.5px solid #fde68a' }}>
+                <h2 style={titulo}>🧪 Quién lo está probando</h2>
+                <p style={sub}>Además del equipo directivo, solo entran estas personas.</p>
+                {datos.probadores.length === 0 && <p style={{ ...sub, margin: 0 }}>Todavía no hay nadie.</p>}
+                {datos.probadores.map(c => {
+                  const ve = [c.jefe && (c.departamento ? `el presupuesto de ${c.departamento}` : ''), c.erasmus && 'los proyectos Erasmus'].filter(Boolean).join(' y ');
+                  return (
+                    <div key={c.id} style={{ fontSize: 14, padding: '6px 0' }}><strong>{c.nombre} {c.apellidos}</strong>{ve
+                      ? <span style={{ color: '#64748b' }}> · ve {ve}</span>
+                      : <span style={{ color: '#92400e', fontWeight: 600 }}> · ⚠️ no puede entrar: {c.jefe ? 'le falta el departamento en su ficha' : 'márcale también jefe/a de departamento o coordinador/a de Erasmus'}</span>}</div>
+                  );
+                })}
+                <p style={{ ...sub, margin: '4px 0 0' }}>Se añade o se quita en su ficha de Personal, con la casilla «Prueba de Presupuestos».</p>
+              </div>
+            )}
 
             <div style={caja}>
               <h2 style={titulo}>Coordinadores de Erasmus</h2>

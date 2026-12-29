@@ -11,7 +11,7 @@ import AvisoCuadrante from '@/components/AvisoCuadrante';
 import TareasPendientes from '@/components/TareasPendientes';
 import Buscador from '@/components/Buscador';
 import { INVENTARIO_ABIERTO } from '@/lib/inventario';
-import { PRESUPUESTOS_ABIERTO } from '@/lib/presupuestos';
+import { PRESUPUESTOS_ABIERTO, presupuestosAbiertoPara } from '@/lib/presupuestos';
 import { ACCIDENTES_ABIERTO, gestionaAccidentes } from '@/lib/accidentes';
 import ValoracionModulo from '@/components/ValoracionModulo';
 
@@ -324,7 +324,7 @@ export default function PanelProfesor() {
       href: '/presupuestos',
       disponible: true,
       roles: ['jefe_departamento', 'coordinador_erasmus', 'director', 'secretario', 'jefe_estudios'],
-      oculto: !PRESUPUESTOS_ABIERTO,   // en pruebas hasta que lo abra Luis Javier
+      oculto: !PRESUPUESTOS_ABIERTO && !presupuestosAbiertoPara(roles),   // en pruebas: solo quien tiene el permiso
       color: '#115e59', bg: '#f0fdfa', border: '#5eead4',
     },
     {

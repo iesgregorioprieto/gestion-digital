@@ -33,6 +33,8 @@ const ROLES_DOCENTES = [
   { valor: 'responsable_prl', etiqueta: '🦺 Responsable de PRL' },
   // Abre los proyectos en Presupuestos y Erasmus
   { valor: 'coordinador_erasmus', etiqueta: '🇪🇺 Coordinador/a de Erasmus' },
+  // Mientras Presupuestos está en pruebas, deja entrar a ese jefe o coordinador
+  { valor: 'prueba_presupuestos', etiqueta: '🧪 Prueba de Presupuestos' },
 ];
 
 // El sector de guardia se deriva automáticamente del departamento (ver lib/sectores.js)
@@ -254,6 +256,7 @@ export default function PanelSecretario() {
     if (roles.includes('jefe_departamento')) etiquetas.push('📂 Jefe/a Dpto.');
     if (roles.includes('responsable_prl')) etiquetas.push('🦺 Resp. PRL');
     if (roles.includes('coordinador_erasmus')) etiquetas.push('🇪🇺 Coord. Erasmus');
+    if (roles.includes('prueba_presupuestos')) etiquetas.push('🧪 Prueba Presupuestos');
     if (roles.includes('tutor')) etiquetas.push(`🤝 Tutor/a${p.grupo_tutoria ? ` (${p.grupo_tutoria})` : ''}`);
     if (roles.includes('profesor')) etiquetas.push('📚 Profesor/a');
     return etiquetas.join(' · ');
