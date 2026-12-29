@@ -2,7 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import { verificarSesion, COOKIE, ROL_ERASMUS, ROL_PRUEBA_PRESUPUESTOS } from '@/lib/sesion';
 import { claveServidor } from '@/lib/claveServidor';
 import { DEPARTAMENTOS } from '@/lib/sectores';
-import { PRESUPUESTOS_ABIERTO, presupuestosAbiertoPara, departamentoDe, leerArchivo } from '@/lib/presupuestos';
+import { PRESUPUESTOS_ABIERTO, presupuestosAbiertoPara, anioProyecto, departamentoDe, leerArchivo } from '@/lib/presupuestos';
 
 export const dynamic = 'force-dynamic';
 
@@ -60,6 +60,9 @@ function fallo(e) {
   }
   return Response.json({ error: msg || 'fallo', antiguo: e?.antiguo }, { status: e?.status || 500 });
 }
+
+/** Los proyectos con su año, sin mandar todos los movimientos a la lista */
+const conAnio = lista => (lista || []).map(({ movimientos, ...p }) => ({ ...p, anio: anioProyecto({ ...p, movimientos }) }));
 
 /** Quién es y qué puede. Lanza 401 o 403 si no puede entrar. */
 async function perfilDe(request, sb) {
@@ -120,21 +123,21 @@ export async function GET(request) {
         return Response.json({ proyecto: data[0] });
       }
       const { data, error: e } = await sb.from(PROYECTOS)
-        .select('id, nombre, nota, ingresado, gastado, datos_hasta, exportado').order('nombre');
+        .select('id, nombre, nota, ingresado, gastado, movimientos, datos_hasta, exportado').order('nombre');
       if (e) throw e;
-      return Response.json({ proyectos: data || [] });
+      return Response.json({ proyectos: conAnio(data) });
     }
 
     if (accion === 'resumen') {
       if (!p.directivo) throw error('Solo el equipo directivo.', 403);
       const [d, e, c, t] = await Promise.all([
         sb.from(DPTOS).select('anio, clave, nombre, departamento, presupuesto, ingresado, gastado, datos_hasta, exportado').order('anio', { ascending: false }).order('nombre'),
-        sb.from(PROYECTOS).select('id, nombre, nota, ingresado, gastado, datos_hasta, exportado').order('nombre'),
+        sb.from(PROYECTOS).select('id, nombre, nota, ingresado, gastado, movimientos, datos_hasta, exportado').order('nombre'),
         sb.from('profesores').select('id, nombre, apellidos, departamento').contains('rol', [ROL_ERASMUS]).eq('estado', 'activo').order('apellidos'),
         sb.from('profesores').select('id, nombre, apellidos, departamento, rol').contains('rol', [ROL_PRUEBA_PRESUPUESTOS]).eq('estado', 'activo').order('apellidos'),
       ]);
       for (const r of [d, e, c, t]) if (r.error) throw r.error;
-      return Response.json({ puedeSubir: p.puedeSubir, departamentos: d.data || [], proyectos: e.data || [], coordinadores: c.data || [],
+      return Response.json({ puedeSubir: p.puedeSubir, departamentos: d.data || [], proyectos: conAnio(e.data), coordinadores: c.data || [],
         probadores: (t.data || []).map(({ rol, ...x }) => ({ ...x, jefe: rol.includes('jefe_departamento'), erasmus: rol.includes(ROL_ERASMUS) })) });
     }
     throw error('Acción no válida.', 400);

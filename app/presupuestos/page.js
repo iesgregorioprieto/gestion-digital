@@ -2,7 +2,7 @@
 export const dynamic = 'force-dynamic';
 
 import { useState, useEffect } from 'react';
-import { queda, euros, fechaES, textoDatos, conSaldo } from '@/lib/presupuestos';
+import { queda, euros, fechaES, textoDatos, conSaldo, porAnios } from '@/lib/presupuestos';
 import { crearInformeErasmus } from '@/lib/informeErasmusPDF';
 
 /**
@@ -216,7 +216,10 @@ function Erasmus({ inicial }) {
   return (
     <>
       <Fechas f={proyectos[0]} />
-      {proyectos.map(p => {
+      {porAnios(proyectos).map(g => (
+        <section key={g.anio}>
+          <h2 style={{ fontSize: 18, fontWeight: 800, color: COLOR, margin: '18px 4px 8px' }}>{g.titulo}</h2>
+      {g.lista.map(p => {
         const q = queda(p);
         return (
           <button key={p.id} onClick={() => { setAbierto(p.id); window.scrollTo(0, 0); }} style={{ ...tarjeta, display: 'block', width: '100%', textAlign: 'left', cursor: 'pointer', fontFamily: 'inherit', color: 'inherit', border: `1.5px solid ${q < 0 ? '#fca5a5' : 'transparent'}` }}>
@@ -230,6 +233,8 @@ function Erasmus({ inicial }) {
           </button>
         );
       })}
+        </section>
+      ))}
     </>
   );
 }
